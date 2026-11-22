@@ -1,4 +1,5 @@
 # Timing Attack Mitigation Tests
+from __future__ import annotations
 
 
 class TestConstantTimeComparison:
@@ -91,41 +92,46 @@ class TestConstantTimeComparison:
             constant_time_bytes_compare("string", b"bytes")
 
     def test_comparison_timing_consistency(self):
-        """Verify that comparison time is independent of input position."""
+        """Verify that comparison time is independent of input position.
+
+        req: REQ-GREENBASE-001
+        """
+        import statistics
         import timeit
 
         from oneiric.core.security import constant_time_compare
 
-        # Prepare test data - same length strings
+        # Equal-length inputs so every arm compares the same number of bytes;
+        # only the POSITION of the first differing byte changes.  The previous
+        # "test" vs "world" pair had DIFFERENT lengths, so it took a different
+        # code path inside hmac.compare_digest (length short-circuit) and
+        # measured a different property entirely.
+        arms = {
+            "equal": ("test", "test"),
+            "early": ("test", "wert"),  # differs at index 0
+            "late": ("test", "tesx"),  # differs at index 3 (last byte)
+        }
 
-        # Measure times for equal strings at different positions
-        times_equal = []
-        for i in range(1000):
-            start = timeit.default_timer()
-            constant_time_compare("test", "test")
-            end = timeit.default_timer()
-            times_equal.append(end - start)
+        samples: dict[str, list[float]] = {name: [] for name in arms}
 
-        # Measure times for unequal strings
-        times_unequal = []
-        for i in range(1000):
-            start = timeit.default_timer()
-            constant_time_compare("test", "world")
-            end = timeit.default_timer()
-            times_unequal.append(end - start)
+        # Interleave the samples: scheduler preemption, GC pauses and CPU
+        # frequency drift then perturb every arm equally instead of landing
+        # entirely inside one sequential loop.
+        for _ in range(1000):
+            for name, (left, right) in arms.items():
+                start = timeit.default_timer()
+                constant_time_compare(left, right)
+                samples[name].append(timeit.default_timer() - start)
 
-        # The variance in timing should be high (noise), but we want to ensure
-        # there's no systematic bias where equal comparisons are consistently
-        # faster/slower than unequal ones
-        # This is a basic sanity check - full timing analysis requires controlled environment
+        # Median, not mean: a single GC pause or scheduler preemption inside
+        # one loop used to move that loop's mean by ~60x and fail the test.
+        medians = {name: statistics.median(values) for name, values in samples.items()}
+        baseline = medians["equal"]
 
-        avg_equal = sum(times_equal) / len(times_equal)
-        avg_unequal = sum(times_unequal) / len(times_unequal)
-
-        # Both should take similar time (within factor of 10 for noise tolerance)
-        # In production, use more sophisticated timing analysis
-        assert avg_equal < avg_unequal * 10
-        assert avg_unequal < avg_equal * 10
+        assert medians["early"] < baseline * 10, medians
+        assert medians["late"] < baseline * 10, medians
+        assert baseline < medians["early"] * 10, medians
+        assert baseline < medians["late"] * 10, medians
 
     def test_comparison_prevents_content_guessing(self):
         """Demonstrate that constant-time comparison prevents content guessing.
