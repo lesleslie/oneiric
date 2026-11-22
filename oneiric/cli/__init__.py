@@ -118,12 +118,14 @@ class OneiricCLI(OneiricCLIBase):
                 "--json",
                 help="Emit machine-readable JSON instead of human-readable text.",
             ),
+            # req: REQ-GREENBASE-005 - Typer infers the flag from the bool
+            # annotation, so is_flag=True is redundant and deprecated. Passing
+            # it warned on every CLI construction, in every consumer's suite.
             version_flag: bool = typer.Option(
                 False,
                 "--version",
                 "-V",
                 help="[DEPRECATED] Use 'oneiric version' instead.",
-                is_flag=True,
             ),
             config: str | None = typer.Option(
                 None,
