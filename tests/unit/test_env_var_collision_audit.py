@@ -20,7 +20,6 @@ This file also reuses the env-strip helper from
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -43,9 +42,7 @@ from oneiric.core.config import (
 )
 from oneiric.core.logging import LoggingConfig
 from oneiric.mcp.config import OneiricMCPAuthConfig
-
 from tests.unit.test_pydantic_settings_precedence import _strip_oneiric_env
-
 
 # ---------------------------------------------------------------------------
 # Per-section tests

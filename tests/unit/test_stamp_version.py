@@ -36,7 +36,7 @@ def _make_repo(root: Path, version: str = "1.2.3") -> Path:
     (root / "pyproject.toml").write_text(
         f'[project]\nname = "demo"\nversion = "{version}"\n',
     )
-    (root / "CLAUDE.md").write_text(f"**Status:** Production Ready (0.0.1)\n")
+    (root / "CLAUDE.md").write_text("**Status:** Production Ready (0.0.1)\n")
     (root / "docs").mkdir(exist_ok=True)
     (root / "docs" / "CLI_REFERENCE.md").write_text("**Version:** 0.0.1\n")
     return root

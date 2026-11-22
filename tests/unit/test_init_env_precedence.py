@@ -15,7 +15,6 @@ Pin via concrete assertions on ``OneiricSettings``:
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from textwrap import dedent
 

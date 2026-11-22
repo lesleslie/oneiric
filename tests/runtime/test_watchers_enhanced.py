@@ -479,8 +479,16 @@ class TestSelectionWatcherAdditionalBranches:
 
         watcher._tick = tick_once
 
+        # req: REQ-GREENBASE-003 - asyncio.wait_for is a SYNC function, so the
+        # MagicMock it becomes would receive the self._stop_event.wait()
+        # coroutine and never await it (RuntimeWarning: never awaited).
+        def wait_for_timeout(coro, *args, **kwargs):
+            coro.close()
+            raise TimeoutError
+
         with patch(
-            "oneiric.runtime.watchers.asyncio.wait_for", side_effect=TimeoutError
+            "oneiric.runtime.watchers.asyncio.wait_for",
+            side_effect=wait_for_timeout,
         ):
             await watcher._run_poll_loop()
 

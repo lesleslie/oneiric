@@ -209,10 +209,16 @@ class TestStopProcess:
 
         import oneiric.runtime.process_manager as pm_mod
 
+        # req: REQ-GREENBASE-003 - asyncio.run is a SYNC function, so the
+        # MagicMock it becomes would receive the asyncio.sleep(1) coroutine
+        # and never await it (RuntimeWarning: never awaited).
+        def run_coro(coro) -> None:
+            coro.close()
+
         with (
             patch.object(ProcessManager, "is_running", return_value=True),
             patch("os.kill") as mock_kill,
-            patch.object(pm_mod.asyncio, "run"),
+            patch.object(pm_mod.asyncio, "run", side_effect=run_coro),
             patch.object(Path, "unlink"),
         ):
             # SIGTERM succeeds, process dies on first poll, SIGKILL also dead
@@ -243,10 +249,16 @@ class TestStopProcess:
 
         import oneiric.runtime.process_manager as pm_mod
 
+        # req: REQ-GREENBASE-003 - asyncio.run is a SYNC function, so the
+        # MagicMock it becomes would receive the asyncio.sleep(1) coroutine
+        # and never await it (RuntimeWarning: never awaited).
+        def run_coro(coro) -> None:
+            coro.close()
+
         with (
             patch.object(ProcessManager, "is_running", return_value=True),
             patch("os.kill", side_effect=kill_side_effect),
-            patch.object(pm_mod.asyncio, "run"),
+            patch.object(pm_mod.asyncio, "run", side_effect=run_coro),
             patch.object(Path, "unlink"),
         ):
             result = pm.stop_process()

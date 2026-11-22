@@ -2147,6 +2147,10 @@ class TestOTelStoreTrace:
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
         mock_session.__aexit__ = AsyncMock(return_value=False)
+        # req: REQ-GREENBASE-003 - AsyncSession.add_all is SYNC in SQLAlchemy
+        # 2.x; a bare AsyncMock makes it a coroutine factory, so the
+        # production call site would orphan an un-awaited coroutine.
+        mock_session.add_all = MagicMock()
         mock_session.commit = AsyncMock(side_effect=Exception("DB error"))
         adapter._session_factory = MagicMock(return_value=mock_session)
 
@@ -2304,6 +2308,10 @@ class TestOTelStoreLog:
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
         mock_session.__aexit__ = AsyncMock(return_value=False)
+        # req: REQ-GREENBASE-003 - AsyncSession.add is SYNC in SQLAlchemy 2.x;
+        # a bare AsyncMock makes it a coroutine factory, so the production
+        # call site would orphan an un-awaited coroutine.
+        mock_session.add = MagicMock()
         mock_session.commit = AsyncMock(side_effect=Exception("DB error"))
         adapter._session_factory = MagicMock(return_value=mock_session)
 
@@ -2354,6 +2362,10 @@ class TestOTelStoreMetrics:
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
         mock_session.__aexit__ = AsyncMock(return_value=False)
+        # req: REQ-GREENBASE-003 - AsyncSession.add_all is SYNC in SQLAlchemy
+        # 2.x; a bare AsyncMock makes it a coroutine factory, so the
+        # production call site would orphan an un-awaited coroutine.
+        mock_session.add_all = MagicMock()
         mock_session.commit = AsyncMock(side_effect=Exception("Insert failed"))
         adapter._session_factory = MagicMock(return_value=mock_session)
 

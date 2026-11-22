@@ -22,7 +22,6 @@ from oneiric.adapters.embedding.embedding_interface import (
     EmbeddingResult,
 )
 
-
 # ---------------------------------------------------------------------------
 # Test adapters — three subclasses that hand back deliberately un-normalized
 # vectors so we can prove the base layer always re-normalizes.

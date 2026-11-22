@@ -83,7 +83,7 @@ def test_oneiric_report_runtime_persists_runtime_facts(
 ) -> None:
     """oneiric_report_runtime records runtime facts on the catalog entry and
     the on-disk JSON file gains the new field."""
-    mcp, registry, root = seeded_registry
+    mcp, _registry, root = seeded_registry
     registry_path = root / "adapter_registry.json"
 
     async def _call() -> dict[str, object]:

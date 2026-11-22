@@ -33,7 +33,6 @@ import json
 
 import pytest
 
-
 # Four substrate adapter namespaces per Plan 2 Phase E2 §2.1.
 SUBSTRATE_FEED_NAMES = ("cache", "warm", "cold", "embedding")
 

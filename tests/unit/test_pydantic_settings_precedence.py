@@ -38,7 +38,7 @@ from typing import Any
 
 import pytest
 
-from oneiric.core.config import OneiricSettings, load_settings
+from oneiric.core.config import load_settings
 
 EXPECTED_PRIMARY_ENV: dict[str, tuple[str, ...]] = {
     "logging.level": ("ONEIRIC_LOGGING__LEVEL", "ONEIRIC_LOG_LEVEL"),

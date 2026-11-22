@@ -26,7 +26,6 @@ import pytest
 
 from oneiric.mcp.adapter_registry import OneiricAdapterRegistry
 
-
 # Three real Bodai components that wire runtime-facts pushes
 # on boot per Plan 1 Phase 3 Task 3.1.
 COMPONENTS = [

@@ -1597,8 +1597,14 @@ def test_shell_command_invokes_asyncio_run() -> None:
     from typer.testing import CliRunner
 
     runner = CliRunner()
-    with patch("oneiric.cli.asyncio.run") as mock_run:
-        mock_run.return_value = None
+
+    # req: REQ-GREENBASE-003 - asyncio.run is a SYNC function, so patch() gives
+    # it a MagicMock. The mock then receives the _shell() coroutine and never
+    # awaits it, orphaning it (RuntimeWarning: never awaited). Close it.
+    def run_coro(coro) -> None:
+        coro.close()
+
+    with patch("oneiric.cli.asyncio.run", side_effect=run_coro) as mock_run:
         runner.invoke(app, ["shell"])
     assert mock_run.called
 

@@ -317,7 +317,14 @@ class TestStopRestart:
             name="test",
         )
         sync_sleep = MagicMock(side_effect=KeyboardInterrupt)
-        with patch.object(stdlib_asyncio, "run", return_value=None):
+
+        # req: REQ-GREENBASE-003 - asyncio.run is a SYNC function, so the
+        # MagicMock it becomes would receive server.startup() / server.shutdown()
+        # coroutines and never await them (RuntimeWarning: never awaited).
+        def run_coro(coro) -> None:
+            coro.close()
+
+        with patch.object(stdlib_asyncio, "run", side_effect=run_coro):
             with patch.object(stdlib_time, "sleep", new=sync_sleep):
                 factory._start_server()  # Should catch KeyboardInterrupt, not raise
 
