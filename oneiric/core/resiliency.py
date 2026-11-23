@@ -157,8 +157,11 @@ async def run_with_retry[T](
     )
     initial_delay = max(tuned_base, 0.0) or 0.1
     max_delay = max(tuned_max, initial_delay)
+    # tenacity deprecated ``initial`` in favour of ``multiplier``; the two
+    # are the same parameter (tenacity assigns ``multiplier = initial``
+    # when only ``initial`` is given).
     wait = wait_exponential_jitter(
-        initial=initial_delay, max=max_delay, jitter=tuned_jitter
+        multiplier=initial_delay, max=max_delay, jitter=tuned_jitter
     )
     attrs = attributes or {}
     attempts_used = 0

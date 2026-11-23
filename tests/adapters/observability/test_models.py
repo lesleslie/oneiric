@@ -6,7 +6,7 @@ vector embeddings and time-series queries.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
@@ -42,8 +42,13 @@ def test_trace_model_creation(in_memory_db: Session) -> None:
         trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
         name="HTTP GET /api/users",
         kind="SPAN_KIND_SERVER",
-        start_time=datetime.utcnow(),
-        end_time=datetime.utcnow() + timedelta(milliseconds=150),
+        # ``datetime.utcnow()`` is deprecated (Python 3.12+). The
+        # columns below are naive ``DateTime`` (no ``timezone=True``),
+        # so the replacement keeps the naive UTC wall-clock rather
+        # than handing the driver an aware datetime it would store
+        # differently.
+        start_time=datetime.now(UTC).replace(tzinfo=None),
+        end_time=datetime.now(UTC).replace(tzinfo=None) + timedelta(milliseconds=150),
         duration_ms=150,
         status="STATUS_CODE_OK",
         attributes={
@@ -75,7 +80,7 @@ def test_trace_model_creation(in_memory_db: Session) -> None:
 def test_metric_model_time_series(in_memory_db: Session) -> None:
     """Test creating and querying multiple metric data points."""
     # Create multiple metric points
-    base_time = datetime.utcnow()
+    base_time = datetime.now(UTC).replace(tzinfo=None)
     metrics = [
         MetricModel(
             name="http_request_duration",
@@ -128,7 +133,7 @@ def test_log_model_trace_correlation(in_memory_db: Session) -> None:
         trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
         name="HTTP POST /api/orders",
         kind="SPAN_KIND_SERVER",
-        start_time=datetime.utcnow(),
+        start_time=datetime.now(UTC).replace(tzinfo=None),
         status="STATUS_CODE_OK",
         attributes={"http.method": "POST", "http.url": "/api/orders"},
     )
@@ -137,7 +142,7 @@ def test_log_model_trace_correlation(in_memory_db: Session) -> None:
     # Create log entries with trace correlation
     logs = [
         LogModel(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(UTC).replace(tzinfo=None),
             level="INFO",
             message="Request received",
             trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
@@ -145,14 +150,14 @@ def test_log_model_trace_correlation(in_memory_db: Session) -> None:
             span_attributes={"http.method": "POST"},
         ),
         LogModel(
-            timestamp=datetime.utcnow() + timedelta(milliseconds=50),
+            timestamp=datetime.now(UTC).replace(tzinfo=None) + timedelta(milliseconds=50),
             level="DEBUG",
             message="Processing order validation",
             trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
             resource_attributes={"service.name": "order-service"},
         ),
         LogModel(
-            timestamp=datetime.utcnow() + timedelta(milliseconds=150),
+            timestamp=datetime.now(UTC).replace(tzinfo=None) + timedelta(milliseconds=150),
             level="INFO",
             message="Order created successfully",
             trace_id="4bf92f3577b34da6a3ce929d0e0e4736",
