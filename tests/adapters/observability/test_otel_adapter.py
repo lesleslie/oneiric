@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
@@ -264,7 +264,7 @@ async def test_store_trace_with_embedding(otel_adapter):
 
     from oneiric.adapters.observability.types import TraceData
 
-    now = datetime.utcnow()
+    now = datetime.now(UTC).replace(tzinfo=None)
     trace = TraceData(
         trace_id="trace-embed-001",
         span_id="span-001",
