@@ -377,6 +377,7 @@ llama_server:
         assert "llama_server" in enabled_names  # local tier still available
 
 
+# req: REQ-GPT6-003
 class TestLLMSettings:
     """Tests for LLMSettings."""
 
@@ -384,7 +385,7 @@ class TestLLMSettings:
         settings = LLMSettings()
         assert settings.providers == {}
         assert settings.default_provider == "minimax"
-        assert settings.fallback_chain == ["minimax", "llama_server"]
+        assert settings.fallback_chain == ["minimax"]
 
     def test_extra_fields_forbidden(self) -> None:
         with pytest.raises(ValidationError):
@@ -394,12 +395,14 @@ class TestLLMSettings:
         settings = LLMSettings.from_yaml(tmp_path / "nonexistent.yaml")
         assert settings.providers == {}
         assert settings.default_provider == "minimax"
+        assert settings.fallback_chain == ["minimax"]
 
     def test_from_yaml_empty_file(self, tmp_path: Path) -> None:
         path = tmp_path / "empty.yaml"
         path.write_text("")
         settings = LLMSettings.from_yaml(path)
         assert settings.providers == {}
+        assert settings.fallback_chain == ["minimax"]
 
     def test_from_yaml_with_providers(self, tmp_path: Path) -> None:
         content = {

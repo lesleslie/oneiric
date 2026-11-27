@@ -160,7 +160,8 @@ class LLMSettings(BaseModel):
 
     providers: dict[str, dict[str, Any]] = {}
     default_provider: str = "minimax"
-    fallback_chain: list[str] = ["minimax", "llama_server"]
+    # req: REQ-GPT6-003
+    fallback_chain: list[str] = Field(default_factory=lambda: ["minimax"])
 
     model_config = {"extra": "forbid"}
 
@@ -211,7 +212,7 @@ class LLMSettings(BaseModel):
         return cls(
             providers=providers,
             default_provider=data.get("default_provider", "minimax"),
-            fallback_chain=data.get("fallback_chain", ["minimax", "llama_server"]),
+            fallback_chain=data.get("fallback_chain", ["minimax"]),
         )
 
     def get_provider(self, name: str) -> ProviderConfig | None:
