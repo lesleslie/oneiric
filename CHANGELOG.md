@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.39.2] - 2026-11-29
+
+### Changed
+
+- Fix/llm-fallback-default-bifrost -> main
+
+### Fixed
+
+- cli: Drop the deprecated Typer is_flag parameter
+- warnings: Drop the deprecated datetime.utcnow and tenacity initial
+
+### Testing
+
+- otel: Stop the trace test using the deprecated utcnow
+- security: Make the constant-time comparison timing test sound
+- Stop patched async entry points from orphaning coroutines
+
+### Internal
+
+- deps: Refresh the stale lock
+
 ## [0.39.1] - 2026-11-21
 
 ### Changed
