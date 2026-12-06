@@ -8,6 +8,9 @@ from typing import Any
 FACTORY_PATTERN = re.compile(
     r"^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*\s*:\s*[a-zA-Z_][a-zA-Z0-9_]*$"
 )
+SETTINGS_MODEL_PATTERN = re.compile(
+    r"^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)+$"
+)
 
 
 DEFAULT_ALLOWED_PREFIXES = [
@@ -80,6 +83,65 @@ def load_factory_allowlist() -> list[str]:
                 prefixes.append(prefix)
         return prefixes
     return DEFAULT_ALLOWED_PREFIXES.copy()
+
+
+def split_import_path(path: str) -> tuple[str, str]:
+    """Split ``module:attr`` or ``module.attr`` into its module and attribute.
+
+    Both spellings name the same thing: ``settings_model_path`` emits the
+    dotted form, while a hand-written declaration may use the colon form
+    that ``validate_factory_string`` expects.
+    """
+    if ":" in path:
+        module_path, _, attr = path.partition(":")
+    else:
+        module_path, _, attr = path.rpartition(".")
+    return module_path.strip(), attr.strip()
+
+
+def validate_settings_model_path(
+    path: str,
+    allowed_prefixes: list[str] | None = None,
+) -> tuple[bool, str | None]:
+    """Validate a settings-model import path against the import allowlist.
+
+    A settings model is imported when its adapter is activated, so it is the
+    same trust decision as importing a factory: the module must sit on the
+    allowlist (``ONEIRIC_FACTORY_ALLOWLIST``, default ``oneiric.``) and must
+    not be one of the blocked modules.  A remote manifest can declare a
+    settings model, so this check is what keeps that declaration from
+    reaching an arbitrary module.
+    """
+    module_path, attr = split_import_path(path)
+    if not module_path or not attr:
+        return False, f"Invalid settings model path: {path}"
+    if not SETTINGS_MODEL_PATTERN.match(path.replace(":", ".")):
+        return False, (
+            f"Invalid settings model path: {path}. Expected 'module.path.ClassName'"
+        )
+
+    for blocked in BLOCKED_MODULES:
+        if module_path == blocked or module_path.startswith(f"{blocked}."):
+            return False, (
+                f"Settings model module '{module_path}' is blocked for security reasons"
+            )
+
+    prefixes = (
+        allowed_prefixes if allowed_prefixes is not None else load_factory_allowlist()
+    )
+    if not prefixes:
+        return False, (
+            f"Settings model module '{module_path}' not in allowlist "
+            "(allowlist is empty)"
+        )
+
+    if not any(module_path.startswith(prefix) for prefix in prefixes):
+        return False, (
+            f"Settings model module '{module_path}' not in allowlist. "
+            f"Allowed prefixes: {prefixes}"
+        )
+
+    return True, None
 
 
 def validate_key_format(key: str, allow_dots: bool = True) -> tuple[bool, str | None]:

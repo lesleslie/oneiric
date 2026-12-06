@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from oneiric.core.config import LayerSettings
 from oneiric.core.lifecycle import LifecycleError, LifecycleManager
 from oneiric.core.logging import get_logger
+from oneiric.core.metadata import resolve_settings_model
 from oneiric.core.metrics import record_drain_state, record_pause_state
 from oneiric.core.resolution import Candidate, Resolver
 from oneiric.runtime.activity import DomainActivity
@@ -43,6 +44,7 @@ class DomainBridge:
         self._logger = get_logger(f"{domain}.bridge")
         self._settings_models: dict[str, type[BaseModel]] = {}
         self._settings_cache: dict[str, Any] = {}
+        self._candidate_settings: dict[tuple[str, str], Any] = {}
         self._activity_store = activity_store
         self._activity: dict[str, DomainActivity] = {}
         self._supervisor = supervisor
@@ -53,6 +55,7 @@ class DomainBridge:
                 domain=self.domain,
                 fire_immediately=True,
             )
+        self.lifecycle.register_settings_resolver(self.domain, self.resolve_settings)
         self._refresh_activity_from_store()
 
     def register_settings_model(self, provider: str, model: type[BaseModel]) -> None:
@@ -61,6 +64,7 @@ class DomainBridge:
     def update_settings(self, settings: LayerSettings) -> None:
         self.settings = settings
         self._settings_cache.clear()
+        self._candidate_settings.clear()
 
     def get_settings(self, provider: str) -> Any:
         if provider in self._settings_cache:
@@ -70,6 +74,36 @@ class DomainBridge:
         parsed = model(**raw) if model else raw
         self._settings_cache[provider] = parsed
         return parsed
+
+    def resolve_settings(self, candidate: Candidate) -> Any:
+        """Build the settings object for *candidate* from this domain's config.
+
+        The settings model is the one the candidate declares in its
+        ``settings_model`` metadata, falling back to the model registered
+        for the provider.  Without a model the raw configuration mapping is
+        returned unchanged.
+
+        The result is cached per candidate so the object handed to the
+        factory and the object reported on the handle are the same one.
+        """
+        provider = candidate.provider or ""
+        cache_key = (candidate.key, provider)
+        if cache_key in self._candidate_settings:
+            return self._candidate_settings[cache_key]
+        raw = self.settings.provider_settings.get(provider, {})
+        model = self._settings_model_for(candidate)
+        parsed = model(**raw) if model is not None else raw
+        self._candidate_settings[cache_key] = parsed
+        return parsed
+
+    def _settings_model_for(self, candidate: Candidate) -> type[BaseModel] | None:
+        """The settings model for *candidate*: declared first, then registered."""
+        declared = candidate.metadata.get("settings_model")
+        if isinstance(declared, str):
+            model = resolve_settings_model(declared)
+            if model is not None:
+                return model
+        return self._settings_models.get(candidate.provider or "")
 
     async def use(
         self,
@@ -222,7 +256,7 @@ class DomainBridge:
             provider=provider,
             instance=instance,
             metadata=candidate.metadata,
-            settings=self.get_settings(provider),
+            settings=self.resolve_settings(candidate),
         )
 
     def _after_handle(self, handle: DomainHandle, candidate: Candidate) -> None:

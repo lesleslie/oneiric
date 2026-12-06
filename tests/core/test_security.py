@@ -163,3 +163,106 @@ class TestConstantTimeComparison:
 
         # No early return - full comparison always happens
         # This prevents attackers from guessing passwords character by character
+
+
+class TestSplitImportPath:
+    """split_import_path() understands both import spellings."""
+
+    def test_splits_dotted_path(self):
+        """A dotted path splits into its module and attribute."""
+        from oneiric.core.security import split_import_path
+
+        assert split_import_path("oneiric.core.config.AppConfig") == (
+            "oneiric.core.config",
+            "AppConfig",
+        )
+
+    def test_splits_colon_path(self):
+        """A colon path splits into its module and attribute."""
+        from oneiric.core.security import split_import_path
+
+        assert split_import_path("oneiric.core.config:AppConfig") == (
+            "oneiric.core.config",
+            "AppConfig",
+        )
+
+    def test_missing_attribute_yields_empty_parts(self):
+        """A path with no attribute yields an empty attribute."""
+        from oneiric.core.security import split_import_path
+
+        assert split_import_path("oneiric.core.config.") == (
+            "oneiric.core.config",
+            "",
+        )
+
+
+class TestValidateSettingsModelPath:
+    """validate_settings_model_path() guards the settings-model import."""
+
+    def test_accepts_dotted_path_on_the_allowlist(self):
+        """A dotted path on the allowlist validates."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path("oneiric.core.config.AppConfig")
+
+        assert is_valid is True
+        assert error is None
+
+    def test_accepts_colon_path_on_the_allowlist(self):
+        """A colon path on the allowlist validates."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path("oneiric.core.config:AppConfig")
+
+        assert is_valid is True
+        assert error is None
+
+    def test_rejects_malformed_path(self):
+        """A path with no module or attribute is rejected."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path("AppConfig")
+
+        assert is_valid is False
+        assert error is not None
+
+    def test_rejects_path_with_an_illegal_character(self):
+        """A path whose attribute is not an identifier is rejected."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path("oneiric.core.config.App-Config")
+
+        assert is_valid is False
+        assert error is not None
+
+    def test_rejects_blocked_module(self):
+        """A blocked module is rejected."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path("subprocess.Popen")
+
+        assert is_valid is False
+        assert error is not None
+        assert "blocked" in error
+
+    def test_rejects_module_outside_the_allowlist(self):
+        """A module outside the allowlist is rejected."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path("evil.module.Model")
+
+        assert is_valid is False
+        assert error is not None
+        assert "allowlist" in error
+
+    def test_rejects_empty_allowlist(self):
+        """An empty allowlist refuses every path."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path(
+            "oneiric.core.config.AppConfig", allowed_prefixes=[]
+        )
+
+        assert is_valid is False
+        assert error is not None
+        assert "allowlist" in error

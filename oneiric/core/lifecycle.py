@@ -21,6 +21,7 @@ from .security import load_factory_allowlist, validate_factory_string
 FactoryCallable = Callable[..., Any]
 LifecycleHook = Callable[[Candidate, Any, Any | None], Awaitable[None] | None]
 CleanupHook = Callable[[Any], Awaitable[None] | None]
+SettingsResolver = Callable[[Candidate], Any]
 
 
 class LifecycleError(RuntimeError):
@@ -82,6 +83,24 @@ def resolve_factory(factory: str | FactoryCallable) -> FactoryCallable:
         raise LifecycleError(f"Failed to load factory '{factory}': {exc}") from exc
 
 
+def factory_settings_parameter(
+    factory: FactoryCallable,
+) -> inspect.Parameter | None:
+    """Return the ``settings`` parameter of *factory*, when it declares one.
+
+    Adapters across the fleet take their configuration through a parameter
+    named ``settings``.  A factory that declares no such parameter -- a
+    zero-argument factory, or one that only accepts ``**kwargs`` -- is
+    constructed with no arguments exactly as before, so threading settings
+    is additive rather than breaking.
+    """
+    try:
+        signature = inspect.signature(factory)
+    except TypeError, ValueError:
+        return None
+    return signature.parameters.get("settings")
+
+
 @dataclass
 class LifecycleStatus:
     domain: str
@@ -127,6 +146,7 @@ def _now() -> datetime:
 
 
 _UNSET = object()
+_NO_SETTINGS = object()
 
 
 class LifecycleManager:
@@ -142,12 +162,26 @@ class LifecycleManager:
         self.hooks = hooks or LifecycleHooks()
         self._instances: dict[tuple[str, str], Any] = {}
         self._status: dict[tuple[str, str], LifecycleStatus] = {}
+        self._settings_resolvers: dict[str, SettingsResolver] = {}
         self._status_snapshot_path = (
             Path(status_snapshot_path) if status_snapshot_path else None
         )
         self._logger = get_logger("lifecycle")
         self._safety = safety or LifecycleSafetyOptions()
         self._load_status_snapshot()
+
+    def register_settings_resolver(
+        self, domain: str, resolver: SettingsResolver
+    ) -> None:
+        """Register the callback that builds a domain's provider settings.
+
+        The lifecycle resolves the settings for a candidate through this
+        callback, so every activation path -- the domain bridges, the config
+        watchers, the CLI swap command -- threads the same configuration
+        into the factory.  Registering per domain keeps each domain's own
+        ``LayerSettings`` the single source of truth.
+        """
+        self._settings_resolvers[domain] = resolver
 
     async def activate(
         self,
@@ -326,12 +360,39 @@ class LifecycleManager:
 
     async def _instantiate_candidate(self, candidate: Candidate) -> Any:
         factory = resolve_factory(candidate.factory)
-        product = factory()
+        product = self._construct(factory, candidate)
         return await self._maybe_with_protection(
             product,
             timeout=self._safety.activation_timeout,
             label=f"activate {candidate.domain}:{candidate.key}",
         )
+
+    def _construct(self, factory: FactoryCallable, candidate: Candidate) -> Any:
+        """Call *factory*, passing the provider's settings when it takes them.
+
+        Implements: REQ-FLEETSTD-003
+
+        A factory that declares no ``settings`` parameter is called with no
+        arguments, so the adapters whose factories take none keep working
+        untouched.
+        """
+        parameter = factory_settings_parameter(factory)
+        if parameter is None:
+            return factory()
+        settings = self._resolve_settings(candidate)
+        if settings is _NO_SETTINGS:
+            return factory()
+        if parameter.kind is inspect.Parameter.POSITIONAL_ONLY:
+            return factory(settings)
+        return factory(settings=settings)
+
+    def _resolve_settings(self, candidate: Candidate) -> Any:
+        """The settings for *candidate*, or ``_NO_SETTINGS`` when unavailable."""
+        resolver = self._settings_resolvers.get(candidate.domain)
+        if resolver is None:
+            return _NO_SETTINGS
+        settings = resolver(candidate)
+        return _NO_SETTINGS if settings is None else settings
 
     async def _run_health(
         self, candidate: Candidate, instance: Any, *, force: bool

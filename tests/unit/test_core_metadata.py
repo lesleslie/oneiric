@@ -3,9 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
 from pydantic import BaseModel
 
-from oneiric.core.metadata import build_metadata, register_metadata, settings_model_path
+from oneiric.core.metadata import (
+    build_metadata,
+    register_metadata,
+    resolve_settings_model,
+    settings_model_path,
+)
 
 
 class ExampleSettings(BaseModel):
@@ -84,3 +90,42 @@ def test_register_metadata_registers_candidates_and_logs() -> None:
     assert logger.calls == [
         ("metadata-registered", {"package": "pkg.name", "count": 2})
     ]
+
+
+class TestResolveSettingsModel:
+    """resolve_settings_model() imports a declared settings model."""
+
+    def test_resolves_dotted_path(self) -> None:
+        # Imported inside the test: another test pops ``oneiric.core.config``
+        # from ``sys.modules``, so the module-level class object can be a
+        # different object from the one a fresh import returns.
+        from oneiric.core.config import AppConfig
+
+        assert resolve_settings_model("oneiric.core.config.AppConfig") is AppConfig
+
+    def test_resolves_colon_path(self) -> None:
+        from oneiric.core.config import AppConfig
+
+        assert resolve_settings_model("oneiric.core.config:AppConfig") is AppConfig
+
+    def test_rejects_malformed_path(self) -> None:
+        assert resolve_settings_model("") is None
+        assert resolve_settings_model("AppConfig") is None
+        assert resolve_settings_model("oneiric.core.config.") is None
+
+    def test_rejects_path_outside_the_allowlist(self) -> None:
+        assert resolve_settings_model("os.system") is None
+
+    def test_rejects_blocked_module(self) -> None:
+        assert resolve_settings_model("subprocess.Popen") is None
+
+    def test_rejects_unimportable_module(self) -> None:
+        assert resolve_settings_model("oneiric.no.such.module.Model") is None
+
+    def test_rejects_attribute_that_is_not_a_model(self) -> None:
+        assert resolve_settings_model("oneiric.core.metadata.build_metadata") is None
+
+    def test_honours_a_custom_allowlist(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("ONEIRIC_FACTORY_ALLOWLIST", "some.other.package.")
+
+        assert resolve_settings_model("oneiric.core.config.AppConfig") is None

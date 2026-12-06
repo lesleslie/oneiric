@@ -979,7 +979,7 @@ sequenceDiagram
         LM->>LM: _apply_candidate(candidate, force=...)
         LM->>LM: state := activating (pending_provider set)
         LM->>FS: _persist_status_snapshot (full file write)
-        LM->>Factory: factory() -- resolved via allowlist
+        LM->>Factory: factory(settings) -- settings when the factory declares it
         Factory-->>LM: instance (or coroutine)
         LM->>LM: _run_health(candidate, instance, ...)
         LM->>LM: _run_hooks(pre_swap, candidate, instance, previous)
@@ -1005,7 +1005,7 @@ sequenceDiagram
     Caller->>Bridge: await bridge.use("cache", force_reload=True)
     Bridge->>LM: swap(domain, key, provider="memory")
     LM->>LM: state := activating (new pending_provider)
-    LM->>Factory: MemoryCacheAdapter()
+    LM->>Factory: MemoryCacheAdapter(settings)
     Factory-->>LM: new instance
     LM->>LM: _cleanup_instance(redis instance) [calls instance.cleanup()]
     LM->>LM: _run_hooks(on_cleanup, ...)
@@ -1020,6 +1020,22 @@ sequenceDiagram
     end
     LM->>LM: _run_hooks(on_cleanup, ...)
 ```
+
+**How the factory is called.** The lifecycle inspects the factory's own
+signature. A factory that declares a `settings` parameter receives the
+provider's settings — the ones built from that domain's
+`LayerSettings.provider_settings` through the settings model the
+candidate declares (or the model registered for the provider). A factory
+that declares no `settings` parameter is called with no arguments, so
+the mechanism is additive rather than breaking. The settings a factory
+receives are the same object the `DomainHandle` reports.
+
+A settings model is **imported by path**, so it passes the same import
+allowlist as a factory: the module must sit on
+`ONEIRIC_FACTORY_ALLOWLIST` (default `oneiric.`) and must not be a
+blocked module. A path outside the allowlist is refused, and the raw
+configuration mapping is used instead of a model — a remote manifest
+cannot point the settings model at an arbitrary module.
 
 ______________________________________________________________________
 
