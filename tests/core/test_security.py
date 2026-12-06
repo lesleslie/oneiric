@@ -266,3 +266,70 @@ class TestValidateSettingsModelPath:
         assert is_valid is False
         assert error is not None
         assert "allowlist" in error
+
+
+class TestAllowlistIsAnchoredAtAModuleBoundary:
+    """A prefix names a namespace, not a string prefix.
+
+    The comparison used to be a bare ``module_path.startswith(prefix)``,
+    which is not anchored: the prefix "oneiric" also matches
+    "oneiric_evil". The prefix is operator-supplied text and the module
+    path can come from a remote manifest, so the comparison is the thing
+    that decides whether an arbitrary module may be imported.
+    """
+
+    def test_a_sibling_package_name_is_refused(self):
+        """A module whose name merely starts with the prefix is refused."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path(
+            "oneiric_evil.module.Model", allowed_prefixes=["oneiric"]
+        )
+
+        assert is_valid is False
+        assert error is not None
+        assert "allowlist" in error
+
+    def test_a_prefix_without_a_trailing_dot_still_admits_its_namespace(self):
+        """A dot-less prefix means the same namespace as a dotted one."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path(
+            "oneiric.core.config.AppConfig", allowed_prefixes=["oneiric"]
+        )
+
+        assert is_valid is True
+        assert error is None
+
+    def test_an_empty_prefix_admits_nothing(self):
+        """An empty prefix is refused rather than matching everything."""
+        from oneiric.core.security import validate_settings_model_path
+
+        is_valid, error = validate_settings_model_path(
+            "oneiric.core.config.AppConfig", allowed_prefixes=[""]
+        )
+
+        assert is_valid is False
+        assert error is not None
+        assert "allowlist" in error
+
+    def test_a_sibling_package_name_is_refused_for_a_factory(self):
+        """The factory import carries the same guard, and the same fix."""
+        from oneiric.core.security import validate_factory_string
+
+        is_valid, error = validate_factory_string(
+            "oneiric_evil.module:hack", allowed_prefixes=["oneiric"]
+        )
+
+        assert is_valid is False
+        assert error is not None
+        assert "allowlist" in error
+
+    def test_the_default_allowlist_still_admits_the_package(self):
+        """The shipped default is unaffected by the anchoring."""
+        from oneiric.core.security import validate_factory_string
+
+        is_valid, error = validate_factory_string("oneiric.core.config:build")
+
+        assert is_valid is True
+        assert error is None

@@ -62,13 +62,36 @@ def validate_factory_string(
             f"Factory module '{module_path}' not in allowlist (allowlist is empty)",
         )
 
-    if not any(module_path.startswith(prefix) for prefix in prefixes):
+    if not _module_within_prefix(module_path, prefixes):
         return (
             False,
             f"Factory module '{module_path}' not in allowlist. Allowed prefixes: {prefixes}",
         )
 
     return True, None
+
+
+def _module_within_prefix(module_path: str, prefixes: list[str]) -> bool:
+    """Whether *module_path* sits inside one of the allowlist *prefixes*.
+
+    A prefix names a namespace, and the comparison is anchored at a
+    **module boundary**. A bare ``module_path.startswith(prefix)`` is not
+    anchored: the prefix "oneiric" also matches "oneiric_evil", and the
+    prefix is caller-supplied text, so the comparison decides whether a
+    remote manifest may name an arbitrary module for import.
+
+    An empty prefix is refused rather than treated as "match
+    everything", and the trailing dot a prefix may carry is stripped
+    before the comparison, so "oneiric" and "oneiric." mean the same
+    thing.
+    """
+    for prefix in prefixes:
+        root = prefix.strip().rstrip(".")
+        if not root:
+            continue
+        if module_path == root or module_path.startswith(root + "."):
+            return True
+    return False
 
 
 def load_factory_allowlist() -> list[str]:
@@ -135,7 +158,7 @@ def validate_settings_model_path(
             "(allowlist is empty)"
         )
 
-    if not any(module_path.startswith(prefix) for prefix in prefixes):
+    if not _module_within_prefix(module_path, prefixes):
         return False, (
             f"Settings model module '{module_path}' not in allowlist. "
             f"Allowed prefixes: {prefixes}"
