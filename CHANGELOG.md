@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.40.0] - 2026-12-07
+
+### Changed
+
+- Fix/allowlist-module-boundary -> main
+- Fix/registry-settings-thread -> main
+
+### Fixed
+
+- deps: Hold duckdb to the stable 2.0.x line
+- Drop the cbo.enabled key pyscn no longer reads
+
+### Performance
+
+- substrate: Write span batches in one statement per chunk, not two per row
+
+### Documentation
+
+- deps: Move the duckdb rationale next to the policy it explains
+
 ## [0.39.2] - 2026-11-29
 
 ### Changed
