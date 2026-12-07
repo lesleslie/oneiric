@@ -88,6 +88,20 @@ prerelease = "allow"
 # never patched — upstream abandons the branch and the alpha keeps its
 # defects forever. `duckdb>=1.6.0.dev211,<2.1` in the `graph-duckdb-pgq`
 # group then has only stable releases to choose from.
+#
+# WHY duckdb and not the other packages: with `prerelease = "allow"` and no
+# upper bound, that spec resolved to 2.1.0.dev2611161157 — an alpha cut from
+# duckdb commit 6f053d3d8f (2026-11-16) on the 2.1.0 feature branch, which
+# upstream abandoned the same day. That build carries a data race in
+# PhysicalBlockwiseNLJoin, where the shared `gstate.right_outer` marker is
+# written from several pipeline threads with no mutex. Upstream fixed it on
+# 2026-11-23 (20f4fbf399, "Synchronize blockwise outer-join match flags")
+# and never published a wheel carrying the fix, because the 2.1.0 line was
+# dropped.
+#
+# It is not a hypothetical: the akosha MCP server aborted on 2026-12-06 with
+# a native heap corruption inside that operator. Hold duckdb to the stable
+# 2.0.x line until 2.1.0 ships with the fix.
 prerelease-package = { redis = "disallow", duckdb = "disallow" }
 # 7-day dependency cooldown. A package published minutes ago has had no
 # time to be flagged, and a rolling window keeps a fresh compromise from
@@ -468,22 +482,8 @@ embedding = [
     "python-arango>=8.3.3",
 ]
 "graph-duckdb-pgq" = [
-    # The upper bound is load-bearing, and so is the `duckdb = "disallow"`
-    # entry in `prerelease-package` above.
-    #
-    # With `prerelease = "allow"` and no upper bound, this resolved to
-    # 2.1.0.dev2611161157 — an ALPHA cut from duckdb commit 6f053d3d8f
-    # (2026-11-16) on the 2.1.0 feature branch, which upstream abandoned
-    # the same day. That build carries a data race in
-    # PhysicalBlockwiseNLJoin: the shared `gstate.right_outer` marker is
-    # written from several pipeline threads with no mutex. Upstream fixed it
-    # on 2026-11-23 (20f4fbf399, "Synchronize blockwise outer-join match
-    # flags") and never published a wheel carrying the fix, because the
-    # 2.1.0 line was dropped.
-    #
-    # It is not a hypothetical: the akosha MCP server aborted on 2026-12-06
-    # with a native heap corruption inside that operator. Hold duckdb to the
-    # stable 2.0.x line until 2.1.0 ships with the fix.
+    # Stable 2.0.x only, and no pre-releases: see the `duckdb` entry in
+    # `prerelease-package` above for why the upper bound is load-bearing.
     "duckdb>=1.6.0.dev211,<2.1",
 ]
 "graph-neo4j" = [
