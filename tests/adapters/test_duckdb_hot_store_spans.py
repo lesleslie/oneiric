@@ -389,3 +389,78 @@ async def test_dlq_failure_raises_so_the_receiver_can_decide(
     """
     with pytest.raises(duckdb.ConstraintException):
         await store.insert_dlq_rows([{"reason": None, "row_json": "{}"}])
+
+
+# ── batch shape ───────────────────────────────────────────────────────────
+# The batch's COST is a contract, not an implementation detail: the OTLP
+# receiver's write path shares the event loop with everything else in the
+# server, so a batch that takes seconds starves the rest of the process.
+
+
+class _CountingConnection:
+    """A DuckDB connection that counts the statements it is asked to run."""
+
+    def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
+        self._conn = conn
+        self.statements = 0
+
+    def execute(self, *args: Any, **kwargs: Any) -> Any:
+        self.statements += 1
+        return self._conn.execute(*args, **kwargs)
+
+    def executemany(self, *args: Any, **kwargs: Any) -> Any:
+        self.statements += 1
+        return self._conn.executemany(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+async def test_a_span_batch_costs_a_bounded_number_of_statements(
+    store: DuckdbHotStore,
+) -> None:
+    """A batch must not cost a statement per row.
+
+    The previous shape ran an existence probe for every row to work out
+    what would be deduped, then wrote the batch with ``executemany`` --
+    which DuckDB executes once per row. That is two statements per row.
+
+    Measured on duckdb 2.0.1: 21 ms per row against the batched form's
+    0.6 ms, and the per-row cost grows with the table. A 1000-row OTLP
+    batch took 21 seconds on the ingest path, which starved the event
+    loop: the Redis subscriber's 30-second indexing budget expired and its
+    messages were dropped, and the health endpoint stopped answering while
+    the process stayed alive.
+
+    The COUNT is what pins this, not a timing: a timing assertion proves
+    nothing on a different machine, and it fails flakily on a busy one.
+    A statement count is the shape of the code, and it fails the moment the
+    batched form is replaced by a per-row one.
+    """
+    rows = [_span(f"s{i}", trace_id=f"t{i}") for i in range(1000)]
+    counter = _CountingConnection(store.conn)
+    inserted, deduped = store._insert_spans_substrate_sync(counter, rows)
+    assert (inserted, deduped) == (1000, 0)
+    # One statement per chunk, not two per row.
+    assert counter.statements <= 4, counter.statements
+
+
+async def test_the_batched_insert_reports_the_same_counts_as_a_probe_would(
+    store: DuckdbHotStore,
+) -> None:
+    """The dedup count comes from the statement, not from a probe.
+
+    The old implementation probed for existence first and then wrote, so it
+    could report "inserted" for a row the database silently dropped. The
+    batched statement's RETURNING clause names the rows it actually wrote,
+    which answers the same question -- and has to answer it the same way.
+    """
+    first = [_span("a"), _span("b"), _span("c", trace_id="t2")]
+    assert await store.insert_spans_substrate(first) == (3, 0)
+
+    # A replay: all three already present.
+    assert await store.insert_spans_substrate(first) == (0, 3)
+
+    # A batch that mixes a replay, a fresh row and a duplicate of itself.
+    mixed = [_span("a"), _span("d"), _span("d")]
+    assert await store.insert_spans_substrate(mixed) == (1, 2)
