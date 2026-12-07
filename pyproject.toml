@@ -80,7 +80,15 @@ prerelease = "allow"
 #
 # Drop this override once fakeredis ships the fix:
 # https://github.com/cunla/fakeredis-py/issues
-prerelease-package = { redis = "disallow" }
+#
+# `duckdb = "disallow"` is the same durable half for duckdb. The repo-wide
+# `prerelease = "allow"` above exists so a package can be adopted before it
+# ships; duckdb is the one package where that is a liability rather than a
+# convenience, because an alpha build of an unreleased feature branch is
+# never patched — upstream abandons the branch and the alpha keeps its
+# defects forever. `duckdb>=1.6.0.dev211,<2.1` in the `graph-duckdb-pgq`
+# group then has only stable releases to choose from.
+prerelease-package = { redis = "disallow", duckdb = "disallow" }
 # 7-day dependency cooldown. A package published minutes ago has had no
 # time to be flagged, and a rolling window keeps a fresh compromise from
 # being adopted by a routine `uv lock`. This is the fleet standard --
@@ -460,7 +468,23 @@ embedding = [
     "python-arango>=8.3.3",
 ]
 "graph-duckdb-pgq" = [
-    "duckdb>=1.6.0.dev211",
+    # The upper bound is load-bearing, and so is the `duckdb = "disallow"`
+    # entry in `prerelease-package` above.
+    #
+    # With `prerelease = "allow"` and no upper bound, this resolved to
+    # 2.1.0.dev2611161157 — an ALPHA cut from duckdb commit 6f053d3d8f
+    # (2026-11-16) on the 2.1.0 feature branch, which upstream abandoned
+    # the same day. That build carries a data race in
+    # PhysicalBlockwiseNLJoin: the shared `gstate.right_outer` marker is
+    # written from several pipeline threads with no mutex. Upstream fixed it
+    # on 2026-11-23 (20f4fbf399, "Synchronize blockwise outer-join match
+    # flags") and never published a wheel carrying the fix, because the
+    # 2.1.0 line was dropped.
+    #
+    # It is not a hypothetical: the akosha MCP server aborted on 2026-12-06
+    # with a native heap corruption inside that operator. Hold duckdb to the
+    # stable 2.0.x line until 2.1.0 ships with the fix.
+    "duckdb>=1.6.0.dev211,<2.1",
 ]
 "graph-neo4j" = [
     "neo4j>=6.2.0",
