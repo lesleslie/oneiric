@@ -149,21 +149,23 @@ python -m crackerjack run -a major   # Bump major version
 
 **What Crackerjack Runs:**
 
-**Fast Hooks (15):**
+**Fast Hooks (19):**
 
 - Formatters: ruff-format, mdformat, trailing-whitespace, end-of-file-fixer, format-json
 - Linters: ruff-check, check-toml, check-yaml, check-json, check-ast
 - Validation: validate-regex-patterns, uv-lock, check-added-large-files, check-local-links, codespell
+- Security and surface: osv-scanner, mcp-surface-guard, tc-refs, no-conflict-markers
 
-**Comprehensive Hooks (11):**
+**Comprehensive Hooks (10):**
 
-- Type checking: ty (diagnostic-count ratchet in `pyproject.toml`)
-- Security: gitleaks, semgrep, pip-audit, pyscn
-- Complexity: complexipy (max complexity: 15)
-- Dead code: skylos (excludes `adapters/` directory - focuses on core framework logic)
+- Type checking: ty (diagnostic-count ratchet in `pyproject.toml`), ty-ignore-syntax
+- Security: semgrep, betterleaks (the primary secrets gate; gitleaks is a disabled fallback)
+- Complexity: pyscn (complexipy is disabled in the gate)
 - Modernization: refurb
 - Dependencies: creosote (excludes optional adapter dependencies)
-- Validation: check-jsonschema, linkcheckmd
+- Validation: check-jsonschema, linkcheckmd, lychee
+
+Pyright, Bandit, pip-audit, skylos and zuban are not hooks in the current set.
 
 **Type Checking Configuration:**
 
