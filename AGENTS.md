@@ -12,7 +12,7 @@
 - `uv run python main.py` – smoke-test the packaged runtime with the default demo configuration.
 - `uv run python -m oneiric.cli --demo list --domain adapter` – quick CLI verification; swap `--demo` flags per README examples for other flows.
 - `uv run python -m oneiric.cli orchestrate --manifest docs/sample_remote_manifest.yaml --refresh-interval 120` – exercise the watcher + remote refresh loop locally.
-- `uv run pytest` – executes the strict `pytest.ini` profile (asyncio auto mode, coverage reports: terminal, HTML, XML). Add `-k <pattern>` for targeted suites when iterating.
+- `uv run pytest` – executes the strict `[tool.pytest.ini_options]` profile in `pyproject.toml` (asyncio auto mode, coverage reports: terminal, HTML, XML). Add `-k <pattern>` for targeted suites when iterating.
 - `uv run python -m oneiric.cli --demo list --domain action` – inspect registered action kits (compression encode ships by default; more arrive via Stage 3 waves).
 - `uv run python -m oneiric.cli --demo action-invoke compression.encode --payload '{"text":"cli"}' --json` – invoke an action kit directly to validate Stage 3 migrations end to end.
 
@@ -31,7 +31,7 @@
 
 ## Quality Control & Best Practices
 
-- Use Crackerjack for repo-wide quality gates before merging; run `python -m crackerjack -a patch` (or the staged `-x -t -p patch -c` flow) so linting, tests, formatting, and version bumps mirror the workflows in the related projects: `crackerjack`, `acb`, and `fastblocks`.
+- Use Crackerjack for repo-wide quality gates before merging; run `python -m crackerjack run -a patch` (or the staged `-x -t -p patch -c` flow) so linting, tests, formatting, and version bumps mirror the workflows in the related projects: `crackerjack`, `acb`, and `fastblocks`.
 - Apply the ACB + Crackerjack best practices (type rigor, structured logging screenshots, CLI proof output) but tailor examples/configs to Oneiric’s resolver + lifecycle stack.
 - Document behavioral changes the same way the sibling repos do: include CLI transcripts or log excerpts plus manifest snippets whenever behavior or configuration changes.
 

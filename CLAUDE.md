@@ -139,7 +139,7 @@ python -m crackerjack run
 python -m crackerjack run -t
 
 # Quick format and lint (fastest)
-python -m crackerjack run -x
+python -m crackerjack run -f
 
 # Full automation with version bump and commit
 python -m crackerjack run -a patch   # Bump patch version
@@ -157,7 +157,7 @@ python -m crackerjack run -a major   # Bump major version
 
 **Comprehensive Hooks (11):**
 
-- Type checking: zuban (mypy wrapper, configured in `mypy.ini`)
+- Type checking: ty (diagnostic-count ratchet in `pyproject.toml`)
 - Security: gitleaks, semgrep, pip-audit, pyscn
 - Complexity: complexipy (max complexity: 15)
 - Dead code: skylos (excludes `adapters/` directory - focuses on core framework logic)
@@ -167,14 +167,10 @@ python -m crackerjack run -a major   # Bump major version
 
 **Type Checking Configuration:**
 
-This project uses **Zuban** (via Crackerjack) for ultra-fast type checking. Due to a known Zuban parsing bug with `[tool.mypy]` in `pyproject.toml`, type checking configuration is in `mypy.ini` instead:
-
-- **Configuration file**: `mypy.ini` (not `pyproject.toml`)
-- **Python version**: 3.14
-- **Excluded directories**: `.venv`, `build`, `dist`, `tests`, `scripts/`
-- **Module-level suppressions**: See `mypy.ini` for per-module `ignore_errors` settings
-
-**Important**: Do NOT add `[tool.zuban]` or `[tool.mypy]` to `pyproject.toml` - this will cause parsing errors. All type checking config must be in `mypy.ini`.
+Type checking runs through Crackerjack's `ty` stage, with a diagnostic-count
+ratchet in `pyproject.toml` (`[tool.crackerjack] ty_max_errors_prod` /
+`ty_max_errors_test`, `[tool.ty]` for the rule set). There is no `mypy.ini`
+and no `[tool.mypy]` table; `ty` rejects mypy-syntax directives.
 
 **Note:** Comprehensive test suite with 4730 passing tests and 95% coverage. Security hardening complete (all P0 vulnerabilities resolved). See `docs/implementation/STAGE5_FINAL_AUDIT_REPORT.md` for detailed quality assessment.
 
@@ -184,8 +180,8 @@ This project uses **Zuban** (via Crackerjack) for ultra-fast type checking. Due 
 
 - **Total:** 4730 passing tests (plus 16 skipped, 2 xfailed) across 247 test files
 - **Coverage:** 95% (ratchet floor 94%)
-- **Test Categories:** by directory — `tests/adapters/` (100 files), `tests/unit/` (37), `tests/core/` (19), `tests/runtime/` (17), `tests/actions/` (11), `tests/domains/` (10), `tests/remote/` (9), `tests/integration/` (13), `tests/mcp/` (6), `tests/security/` (5), `tests/shell/` (5), `tests/cli/` (4), `tests/benchmarks/` (1), plus 10 top-level test modules
-- **Timeout:** 600s (10 minutes) configured in `[tool.crackerjack]`
+- **Test Categories:** by directory — `tests/adapters/`, `tests/unit/`, `tests/core/`, `tests/runtime/`, `tests/actions/`, `tests/domains/`, `tests/remote/`, `tests/integration/`, `tests/mcp/`, `tests/security/`, `tests/shell/`, `tests/cli/`, `tests/benchmarks/`, plus top-level test modules
+- **Timeout:** `test_timeout = 1200` (20 minutes) in `[tool.crackerjack]`
 
 **Quick Start with Makefile:**
 
@@ -266,7 +262,7 @@ Tests can be marked with the following markers to enable selective execution:
    uv run pytest tests/core/ -v
 
    # Full validation before commit
-   python -m crackerjack -t
+   python -m crackerjack run -t
    ```
 
 4. **Performance Analysis**:
@@ -278,7 +274,7 @@ Tests can be marked with the following markers to enable selective execution:
 **CI/CD Recommendations:**
 
 - **Pull Request Checks:** `make test-not-slow` (fast feedback)
-- **Pre-merge Validation:** `python -m crackerjack -t` (full quality suite)
+- **Pre-merge Validation:** `python -m crackerjack run -t` (full quality suite)
 - **Nightly Builds:** `make test-all` (comprehensive with timing)
 - **Release Validation:** `make test-coverage` (with HTML report)
 
@@ -288,12 +284,8 @@ Tests can be marked with the following markers to enable selective execution:
 
 ```
 settings/
-├── app.yml         # Application metadata (not required)
-├── adapters.yml    # Adapter selections: {category: provider}
-├── services.yml    # Service selections: {service_id: provider}
-├── tasks.yml       # Task selections: {task_type: provider}
-├── events.yml      # Event selections: {event_name: provider}
-└── workflows.yml   # Workflow selections: {workflow_id: provider}
+├── oneiric.yaml    # Layered Oneiric settings
+└── lavinmq.yaml    # LavinMQ broker settings
 ```
 
 ### Environment Variables
@@ -441,8 +433,6 @@ async with watcher:
    - RLock added to resolver registry
    - Concurrent registration tests passing
 
-**Security Test Coverage:** 100 security tests (99 passing, 1 edge case)
-
 ## Documentation
 
 The `docs/` directory contains comprehensive documentation organized by purpose:
@@ -460,7 +450,6 @@ The `docs/` directory contains comprehensive documentation organized by purpose:
 - `STRATEGIC_ROADMAP.md` - Current priorities + execution tracks
 - `implementation/SERVERLESS_AND_PARITY_EXECUTION_PLAN.md` - Serverless + parity workstreams
 - `implementation/ADAPTER_REMEDIATION_PLAN.md` & `implementation/ADAPTER_REMEDIATION_EXECUTION.md` - Adapter backlog + evidence
-- `archive/implementation/BUILD_PROGRESS.md` - Historical phase log (read-only)
 
 **Analysis & Quality:**
 
@@ -470,9 +459,9 @@ The `docs/` directory contains comprehensive documentation organized by purpose:
 
 **Operational Documentation:**
 
-- `deployment/` - Docker, Kubernetes, systemd guides (2,514 lines)
-- `monitoring/` - Prometheus, Grafana, Loki, AlertManager (3,336 lines)
-- `runbooks/` - Incident response, maintenance, troubleshooting (3,232 lines)
+- `deployment/` - Docker, Kubernetes, systemd guides
+- `monitoring/` - Prometheus, Grafana, Loki, AlertManager
+- `runbooks/` - Incident response, maintenance, troubleshooting
 
 **Archive:**
 
@@ -557,22 +546,13 @@ This project uses crackerjack for Python project management and quality assuranc
 
 For optimal development experience with this crackerjack - enabled project, use these specialized agents:
 
-- **🏗️ crackerjack-architect**: Expert in crackerjack's modular architecture and Python project management patterns. **Use PROACTIVELY** for all feature development, architectural decisions, and ensuring code follows crackerjack standards from the start.
-
 - **🐍 python-pro**: Modern Python development with type hints, async/await patterns, and clean architecture
 
 - **🧪 pytest-hypothesis-specialist**: Advanced testing patterns, property-based testing, and test optimization
 
-- **🧪 crackerjack-test-specialist**: Advanced testing specialist for complex testing scenarios and coverage optimization
-
-- **🏗️ backend-architect**: System design, API architecture, and service integration patterns
-
 - **🔒 security-auditor**: Security analysis, vulnerability detection, and secure coding practices
 
 ```bash
-
-Task tool with subagent_type ="crackerjack-architect" for feature planning
-
 
 Task tool with subagent_type ="python-pro" for code implementation
 
@@ -582,8 +562,6 @@ Task tool with subagent_type ="pytest-hypothesis-specialist" for test developmen
 
 Task tool with subagent_type ="security-auditor" for security analysis
 ```
-
-**💡 Pro Tip**: The crackerjack-architect agent automatically ensures code follows crackerjack patterns from the start, eliminating the need for retrofitting and quality fixes.
 
 This project follows crackerjack's clean code philosophy:
 
@@ -595,7 +573,7 @@ This project follows crackerjack's clean code philosophy:
 
 - **KISS (Keep It Simple, Stupid)**: Complexity is the enemy of maintainability
 
-- \*\*Cognitive complexity ≤15 \*\*per function (automatically enforced)
+- **Cognitive complexity ≤15** per function (automatically enforced)
 
 - **Coverage ratchet system**: Never decrease coverage, always improve toward 100%
 
@@ -606,26 +584,22 @@ This project follows crackerjack's clean code philosophy:
 - **Python 3.14+ modern patterns**: Use `|` unions, pathlib over os.path
 
 ```bash
-python -m crackerjack
-python -m crackerjack -t
-python -m crackerjack --ai-agent -t
-python -m crackerjack -a patch
+python -m crackerjack run
+python -m crackerjack run -t
+python -m crackerjack run -a patch
 ```
 
-1. **Plan with crackerjack-architect**: Ensure proper architecture from the start
-2. **Implement with python-pro**: Follow modern Python patterns
-3. **Test comprehensively**: Use pytest-hypothesis-specialist for robust testing
-4. **Run quality checks**: `python -m crackerjack -t` before committing
-5. **Security review**: Use security-auditor for final validation
+1. **Implement with python-pro**: Follow modern Python patterns
+2. **Test comprehensively**: Use pytest-hypothesis-specialist for robust testing
+3. **Run quality checks**: `python -m crackerjack run -t` before committing
+4. **Security review**: Use security-auditor for final validation
 
-- **Use crackerjack-architect agent proactively** for all significant code changes
 - **Never reduce test coverage** - the ratchet system only allows improvements
 - **Follow crackerjack patterns** - the tools will enforce quality automatically
-- **Leverage AI agent auto-fixing** - `python -m crackerjack --ai-agent -t` for autonomous quality fixes
 
 ______________________________________________________________________
 
-- This project is enhanced by crackerjack's intelligent Python project management.\*
+- This project is enhanced by crackerjack's intelligent Python project management.
 
 <!-- CRACKERJACK INTEGRATION END -->
 
@@ -634,8 +608,8 @@ ______________________________________________________________________
 Before writing common primitives (HMAC, token gen, schema validation,
 retries, redaction, HTTP probing, serialization, compression, hashing,
 data transforms), check `oneiric.actions` — catalog lives at
-`oneiric/docs/action-kits.md` in the oneiric project. Discovery hint:
-`mahavishnu/.claude/decisions/promote-oneiric-action-kits.md`.
+`docs/action-kits.md` in the oneiric project. Discovery hint:
+`mahavishnu/docs/decisions/promote-oneiric-action-kits.md`.
 
 ## MCP Backend Wiring Discipline (Bodai-wide)
 
@@ -648,7 +622,7 @@ Every registered tool must have a working data feed exposing
 End-to-end smoke tests in CI must spin up the server and assert non-empty
 responses per tool. Monthly Bodai-wide audit cadence.
 
-Canonical rule: `.claude/decisions/mcp-backend-wiring-discipline.md`
+Canonical rule: `docs/decisions/mcp-backend-wiring-discipline.md` in the mahavishnu repo
 (lives in the mahavishnu repo and is cross-referenced for the ecosystem).
 
 When adding any new MCP tool to this repo:
