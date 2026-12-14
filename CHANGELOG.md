@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.41.0] - 2026-12-14
+
+### Changed
+
+- Feat/native-routing-catalogue -> main
+- Fix/comprehensive-hook-fixes -> main
+- Fix/pinecone-orjson-free -> main
+
+### Documentation
+
+- Correct stale Claude Code configuration found by prompt audit
+- Correct what the Crackerjack hooks run
+
 ## [0.40.0] - 2026-12-07
 
 ### Changed
