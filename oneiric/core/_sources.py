@@ -302,32 +302,37 @@ class OneiricManifestSource(PydanticBaseSettingsSource):
         return dict(payload)
 
 
+def yaml_layer_paths(project_root_path: Path, project_name: str) -> tuple[Path, ...]:
+    """Return ordinary YAML settings paths in highest-to-lowest precedence."""
+    xdg_dir = (
+        Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser()
+        / project_name
+    )
+    settings_dir = project_root_path / "settings"
+    return (
+        xdg_dir / "local.yaml",
+        xdg_dir / "config.yaml",
+        settings_dir / "local.yaml",
+        settings_dir / f"{project_name}.yaml",
+        settings_dir / f"{project_name}.yml",
+    )
+
+
+def explicit_yaml_path(path: str | Path | None, project_name: str) -> Path | None:
+    """Choose the explicit override or the project's config environment variable."""
+    config_path = path or os.getenv(f"{project_name.upper()}_CONFIG")
+    return Path(config_path) if config_path else None
+
+
 def build_yaml_layers(
     settings_cls: type[BaseSettings],
     project_root_path: Path,
     project_name: str,
 ) -> list[PydanticBaseSettingsSource]:
-    """Construct the 5 YAML layer sources for ``settings_customise_sources``.
-
-    Layers, in returned order (pydantic-settings will put them in the
-    chain after higher-priority sources): XDG local → XDG config →
-    project local → project yaml → project yml. Only existing files
-    are wrapped; missing files are silently skipped (pydantic-settings
-    ``YamlConfigSettingsSource`` defaults to a no-op on missing files).
-    """
-    xdg_dir = (
-        Path(os.environ.get("XDG_CONFIG_HOME", "~/.config")).expanduser() / project_name
-    )
-    candidates = (
-        xdg_dir / "local.yaml",
-        xdg_dir / "config.yaml",
-        project_root_path / "settings" / "local.yaml",
-        project_root_path / "settings" / f"{project_name}.yaml",
-        project_root_path / "settings" / f"{project_name}.yml",
-    )
+    """Construct the YAML settings sources in highest-to-lowest precedence."""
     return [
         _AuthExcludingYamlSource(settings_cls, yaml_file=path, deep_merge=True)
-        for path in candidates
+        for path in yaml_layer_paths(project_root_path, project_name)
         if path.exists()
     ]
 

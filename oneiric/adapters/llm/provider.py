@@ -166,7 +166,7 @@ class OpenAICompatibleProvider:
         task_type = task.get("task_type")
         config = self._config
         if task_type and config is not None and config.task_routing:
-            routed = config.task_routing.get(task_type)
+            routed = config.resolve_task_routing(task_type)
             if routed:
                 return routed
         return task.get("model") or ""

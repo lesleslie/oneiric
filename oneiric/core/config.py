@@ -25,6 +25,7 @@ from ._sources import (
     _AuthExcludingEnvSource,
     _SubstrateEnvSource,
     build_yaml_layers,
+    explicit_yaml_path,
 )
 
 if TYPE_CHECKING:
@@ -598,10 +599,9 @@ def load_settings(
         settings_class=settings_cls.__name__,
     )
 
-    config_path = path or os.getenv(f"{project_name.upper()}_CONFIG")
+    file = explicit_yaml_path(path, project_name)
     explicit_overlay: dict[str, Any] | None = None
-    if config_path:
-        file = Path(config_path)
+    if file is not None:
         if file.exists():
             explicit_overlay = _read_yaml_file(file)
             logger.info(

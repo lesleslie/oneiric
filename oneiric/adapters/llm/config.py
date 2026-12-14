@@ -37,6 +37,8 @@ class ProviderConfig(BaseModel):
     base_url: str = ""
     api_key: SecretStr = SecretStr("")
     api_key_env: str | None = None
+    endpoint_id_env: str | None = None
+    base_url_template: str | None = None
     require_auth: bool = True
     models: dict[str, str] = {}
     priority: int = 1
@@ -150,9 +152,21 @@ class ProviderConfig(BaseModel):
         validate_base_url(url)
         return self
 
+    def resolve_task_routing(self, task: str) -> str | None:
+        """Match task names case-insensitively without changing model IDs."""
+        key = task.casefold()
+        return next(
+            (
+                model
+                for name, model in reversed(self.task_routing.items())
+                if name.casefold() == key
+            ),
+            None,
+        )
+
     def get_model_for_task(self, task_type: str) -> str | None:
         """Get the model ID for a given task type."""
-        return self.task_routing.get(task_type)
+        return self.resolve_task_routing(task_type)
 
 
 class LLMSettings(BaseModel):
@@ -214,6 +228,11 @@ class LLMSettings(BaseModel):
             default_provider=data.get("default_provider", "minimax"),
             fallback_chain=data.get("fallback_chain", ["minimax"]),
         )
+
+    def validate_providers(self) -> None:
+        """Validate all declarations without enrolling them in the live fallback chain."""
+        for provider in self.providers.values():
+            ProviderConfig.model_validate(provider)
 
     def get_provider(self, name: str) -> ProviderConfig | None:
         """Get a resolved provider configuration by name.

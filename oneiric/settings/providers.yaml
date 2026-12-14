@@ -1,0 +1,69 @@
+# Native routing defaults. Override fields under `routing:` in Oneiric config layers.
+providers:
+  minimax-anthropic:
+    base_url: https://api.minimax.io/anthropic
+    api_key_env: MINIMAX_API_KEY
+    wire_format: anthropic
+    models: &minimax_models
+      deep: MiniMax-M4
+      balanced: MiniMax-M3
+      fast: MiniMax-M3.1-Flash
+    task_routing: &minimax_routes
+      SIMPLE: MiniMax-M3.1-Flash
+      CODE_GENERATION: MiniMax-M4
+      CODE_REVIEW: MiniMax-M4
+      DEBUGGING: MiniMax-M4
+      REFACTORING: MiniMax-M4
+      TESTING: MiniMax-M4
+      REASONING: MiniMax-M4
+      ANALYSIS: MiniMax-M4
+      DOCUMENTATION: MiniMax-M4
+      SWARM: MiniMax-M3.1-Flash
+      QUICK: MiniMax-M3.1-Flash
+      AGENT_LOOP: MiniMax-M3.1-Flash
+      CREATIVE: MiniMax-M3.1-Flash
+      GENERAL: MiniMax-M3.1-Flash
+      VISION: MiniMax-M4
+      ML_INFERENCE: MiniMax-M4
+      EMBEDDING: MiniMax-M4
+      FALLBACK: MiniMax-M4
+      FALLBACK_HIGHSPEED: MiniMax-M3.1-Flash
+    reasoning_effort: &minimax_effort
+      MiniMax-M4: high
+      MiniMax-M3: adaptive
+      MiniMax-M3.1-Flash: low
+  minimax-openai:
+    base_url: https://api.minimax.io/v1
+    api_key_env: MINIMAX_API_KEY
+    wire_format: openai
+    models: *minimax_models
+    task_routing: *minimax_routes
+    reasoning_effort: *minimax_effort
+  openai:
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    wire_format: openai
+    models:
+      fallback: gpt-6-luna
+  runpod_public:
+    enabled: false
+    api_key_env: RUNPOD_API_KEY
+    endpoint_id_env: RUNPOD_PUBLIC_ENDPOINT_ID
+    base_url_template: https://api.runpod.ai/v2/{endpoint_id}/v1
+    wire_format: openai
+    models:
+      endpoint: endpoint-default
+
+alias_map:
+  claude-fable-5-1: MiniMax-M3
+  claude-haiku-4-5: MiniMax-M3.1-Flash
+  claude-haiku-5-5: MiniMax-M3.1-Flash
+  claude-mythos-5-1: MiniMax-M3
+  claude-opus-4-6: MiniMax-M4
+  claude-opus-5-5: MiniMax-M4
+  claude-opus-5.5: MiniMax-M4
+  claude-sonnet-4-6: MiniMax-M3.1-Flash
+  claude-sonnet-4.6: MiniMax-M3.1-Flash
+  claude-sonnet-5-5: MiniMax-M3
+
+fallback_chain: [minimax-anthropic, minimax-openai, openai]

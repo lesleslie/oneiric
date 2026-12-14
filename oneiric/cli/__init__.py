@@ -283,8 +283,10 @@ app.add_typer(event_app, name="event")
 app.add_typer(workflow_app, name="workflow")
 app.add_typer(mcp_app, name="mcp")
 from oneiric.cli.plan_index import plan_index_app
+from oneiric.cli.routing import routing_app
 
 app.add_typer(plan_index_app, name="plan-index")
+app.add_typer(routing_app, name="routing")
 
 
 @dataclass

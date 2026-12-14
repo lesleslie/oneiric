@@ -14,6 +14,12 @@ Oneiric is a **universal resolution layer** for pluggable components with hot-sw
 
 **Python Version:** 3.14+ (async-first, modern type hints) — matches `requires-python = ">=3.14"` in `pyproject.toml`.
 
+## Model Routing Diagnostics
+
+Run `oneiric routing resolve simple --surface anthropic` to check a model route without sending a provider request. The command reports the model and provider name, never the credential. A missing route, required credential, or endpoint yields a nonzero exit.
+
+Routing overrides live under `routing:` and follow the standard YAML precedence. Use `--config` or `ONEIRIC_CONFIG` for the final override, or `--project-name` and `--project-root` to inspect another consumer's configuration. In `models`, keys are local labels and values are exact upstream model IDs.
+
 ## Architecture
 
 ### Core Philosophy
@@ -31,6 +37,7 @@ oneiric/
 │   ├── logging.py         # Structured logging (structlog)
 │   ├── observability.py   # OpenTelemetry integration
 │   └── runtime.py         # Async runtime helpers (TaskGroup)
+├── routing/               # Provider catalogue and protocol-specific model lookup
 ├── adapters/              # Adapter domain bridge
 │   ├── metadata.py        # Adapter registration helpers
 │   ├── bridge.py          # AdapterBridge for lifecycle activation

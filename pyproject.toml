@@ -179,7 +179,7 @@ packages = ["oneiric"]
 # downstream tools (crackerjack, et al.) can discover them via
 # importlib.resources without per-repo file copies. See
 # `oneiric.schemas.topic_vocabulary_v1` for the canonical entry point.
-artifacts = ["oneiric/schemas/*.md"]
+artifacts = ["oneiric/schemas/*.md", "oneiric/settings/providers.yaml"]
 
 
 [tool.pytest.ini_options]
