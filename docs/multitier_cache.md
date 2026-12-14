@@ -98,7 +98,7 @@ settings = MultiTierCacheSettings(
     l2_port=6379,
     l2_db=1,
     l2_ttl_seconds=86400,     # 24 hours
-    l2_password="secret",
+    l2_password="<set-at-runtime>",
 
     # Strategy
     write_through=True,

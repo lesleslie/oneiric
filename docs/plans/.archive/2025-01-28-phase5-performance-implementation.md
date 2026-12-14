@@ -53,7 +53,7 @@ from oneiric.adapters.observability.settings import OTelStorageSettings
 async def test_ivfflat_index_not_created_below_threshold():
     """Test that IVFFlat index is not created with fewer than 1000 traces."""
     settings = OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres@localhost:5432/otel_test"
     )
 
     # Create minimal adapter
@@ -113,7 +113,7 @@ async def test_ivfflat_index_not_created_below_threshold():
 async def test_ivfflat_index_created_above_threshold():
     """Test that IVFFlat index is created with 1000+ traces."""
     settings = OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres@localhost:5432/otel_test"
     )
 
     class TestAdapter(OTelStorageAdapter):
@@ -354,7 +354,7 @@ async def otel_adapter_with_1k_traces():
     from oneiric.adapters.observability.migrations import create_otel_schema
 
     settings = OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres@localhost:5432/otel_test"
     )
 
     class TestAdapter(OTelStorageAdapter):

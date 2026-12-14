@@ -566,7 +566,7 @@ from oneiric.adapters.observability import OTelStorageAdapter, OTelStorageSettin
 
 # 1. Configure settings
 settings = OTelStorageSettings(
-    connection_string="postgresql://user:pass@localhost:5432/otel",
+    connection_string="postgresql://user@localhost:5432/otel",
     batch_size=100,
     batch_interval_seconds=5,
 )

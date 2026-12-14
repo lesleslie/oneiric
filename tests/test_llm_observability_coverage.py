@@ -1899,7 +1899,7 @@ class TestOTelStorageSettings:
         from oneiric.adapters.observability.settings import OTelStorageSettings
 
         s = OTelStorageSettings(
-            connection_string="postgresql://user:pass@host:5432/db",
+            connection_string="postgresql://user:pass@host:5432/db",  # betterleaks:allow -- synthetic test input
             batch_size=50,
             batch_interval_seconds=10,
         )
@@ -1915,7 +1915,7 @@ class TestOTelStorageAdapterInit:
         from oneiric.adapters.observability.settings import OTelStorageSettings
 
         settings = OTelStorageSettings(
-            connection_string="postgresql://postgres:pass@localhost:5432/otel",
+            connection_string="postgresql://postgres:pass@localhost:5432/otel",  # betterleaks:allow -- synthetic test input
         )
         adapter = OTelStorageAdapter(settings)
         assert adapter._settings is settings

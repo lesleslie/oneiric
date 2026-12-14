@@ -514,7 +514,7 @@ PROMETHEUS_METRICS_PORT=9090
 
 # Secrets (DO NOT COMMIT!)
 API_KEY=your-secret-api-key
-REDIS_PASSWORD=your-redis-password
+# Supply REDIS_PASSWORD in the protected environment file.
 ```
 
 **Permissions:**

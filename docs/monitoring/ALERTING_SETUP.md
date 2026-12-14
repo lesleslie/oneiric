@@ -410,7 +410,7 @@ email_configs:
     from: 'alerts@example.com'
     smarthost: 'smtp.gmail.com:587'
     auth_username: 'alerts@example.com'
-    auth_password: 'app-password'
+    auth_password_file: /run/secrets/alertmanager-smtp-password
     headers:
       Subject: '[{{ .GroupLabels.severity }}] {{ .GroupLabels.alertname }}'
     html: |

@@ -14,6 +14,12 @@ topic: observability
 
 The OTel Storage Adapter uses IVFFlat vector indexing for fast similarity search. This guide covers index creation, monitoring, and maintenance.
 
+## PostgreSQL authentication
+
+The default storage DSN points to the local `otel` database and does not contain a password. If the database requires password authentication, supply it through `PGPASSFILE` (or `PGPASSWORD`) in the service environment. To configure a different database, set `observability.connection_string` in private settings or use `ONEIRIC_OBSERVABILITY__CONNECTION_STRING`.
+
+The PostgreSQL integration tests use the local `otel_test` database. Configure the same authentication before running those tests; without a reachable database they may skip.
+
 ## Index Types
 
 ### IVFFlat Vector Index

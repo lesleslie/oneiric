@@ -32,7 +32,7 @@ class _ResourceNotFoundError(Exception):
 
 @pytest.mark.asyncio
 async def test_aws_secret_manager_adapter_fetches_and_caches(monkeypatch) -> None:
-    client = _FakeAWSSecretsClient({"DB_PASSWORD": "secret"})
+    client = _FakeAWSSecretsClient({"DB_PASSWORD": "secret"})  # betterleaks:allow -- synthetic test input
     settings = AWSSecretManagerSettings(region="us-east-1")
     adapter = AWSSecretManagerAdapter(settings, client=client)
     await adapter.init()

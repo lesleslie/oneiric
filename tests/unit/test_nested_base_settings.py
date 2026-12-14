@@ -45,12 +45,12 @@ class TestNestedBaseSettings:
         _clear_oneiric_env(monkeypatch)
         monkeypatch.setenv(
             "ONEIRIC_OBSERVABILITY__CONNECTION_STRING",
-            "postgresql://user:pw@host/db",
+            "postgresql://user:pw@host/db",  # betterleaks:allow -- synthetic test input
         )
         settings = OneiricSettings()
         assert (
             settings.observability.connection_string
-            == "postgresql://user:pw@host/db"
+            == "postgresql://user:pw@host/db"  # betterleaks:allow -- synthetic test input
         )
 
     def test_observability_embedding_model_env_var(

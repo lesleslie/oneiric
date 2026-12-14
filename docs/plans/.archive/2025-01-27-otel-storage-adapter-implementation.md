@@ -75,7 +75,7 @@ class OTelStorageSettings(BaseSettings):
 
     # Database connection
     connection_string: str = Field(
-        default="postgresql://postgres:postgres@localhost:5432/otel",
+        default="postgresql://postgres@localhost:5432/otel",
         description="PostgreSQL connection string with pgvector extension"
     )
 
@@ -445,7 +445,7 @@ from oneiric.adapters.observability.settings import OTelStorageSettings
 def otel_settings():
     """Create test OTel storage settings."""
     return OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres@localhost:5432/otel_test"
     )
 
 
@@ -671,7 +671,7 @@ from oneiric.adapters.observability.settings import OTelStorageSettings
 def otel_settings():
     """Create test OTel storage settings."""
     return OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres@localhost:5432/otel_test"
     )
 
 

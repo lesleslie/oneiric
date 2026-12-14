@@ -248,11 +248,11 @@ async def test_postgres_init_with_dsn() -> None:
         return pool
 
     adapter = PostgresDatabaseAdapter(
-        PostgresDatabaseSettings(dsn="postgresql://user:pw@host/db"),
+        PostgresDatabaseSettings(dsn="postgresql://user:pw@host/db"),  # betterleaks:allow -- synthetic test input
         pool_factory=pool_factory,
     )
     await adapter.init()
-    assert received[0]["dsn"] == "postgresql://user:pw@host/db"
+    assert received[0]["dsn"] == "postgresql://user:pw@host/db"  # betterleaks:allow -- synthetic test input
     await adapter.cleanup()
 
 

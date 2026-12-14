@@ -271,7 +271,7 @@ async def test_workflow_audit_extra_redact_fields_from_payload() -> None:
     result = await action.execute(
         {
             "event": "deploy",
-            "details": {"password": "secret", "user": "alice"},
+            "details": {"password": "secret", "user": "alice"},  # betterleaks:allow -- synthetic test input
             "redact_fields": ["password"],
         }
     )

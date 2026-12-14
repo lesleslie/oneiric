@@ -129,7 +129,7 @@ group_id = "oneiric-demo"
 client_id = "oneiric-local"
 
 [adapters.provider_settings.rabbitmq]
-url = "amqp://guest:guest@localhost/"
+url = "amqp://guest@localhost/"
 queue = "oneiric-demo"
 prefetch_count = 10
 durable = true

@@ -70,7 +70,7 @@ def test_existing_fields_round_trip_unchanged() -> None:
     s = RedisCacheSettings(
         url="redis://example:6379/0",
         username="alice",
-        password="secret",
+        password="secret",  # betterleaks:allow -- synthetic test input
         ttl_seconds=120,
         stampede_jitter_ms=10,
     )

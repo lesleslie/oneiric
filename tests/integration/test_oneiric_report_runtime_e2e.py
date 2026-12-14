@@ -200,7 +200,7 @@ def test_oneiric_report_runtime_redacts_secret_shaped_keys(
             provider="test",
             runtime_facts={
                 "config": {
-                    "api_key": "AKIA-1234567890ABCDEF",
+                    "api_key": "AKIA-1234567890ABCDEF",  # betterleaks:allow -- synthetic test input
                     "region": "us-east-1",
                 },
             },

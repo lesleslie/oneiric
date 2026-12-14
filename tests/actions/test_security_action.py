@@ -77,13 +77,13 @@ async def test_security_secure_action_generates_token() -> None:
 async def test_security_secure_action_hash_and_verify_password() -> None:
     action = SecuritySecureAction()
 
-    hashed = await action.execute({"mode": "password-hash", "password": "secret"})
+    hashed = await action.execute({"mode": "password-hash", "password": "secret"})  # betterleaks:allow -- synthetic test input
     assert hashed["status"] == "password-hash"
 
     verified = await action.execute(
         {
             "mode": "password-verify",
-            "password": "secret",
+            "password": "secret",  # betterleaks:allow -- synthetic test input
             "hash": hashed["hash"],
             "salt": hashed["salt"],
             "iterations": hashed["iterations"],

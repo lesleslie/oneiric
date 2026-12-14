@@ -661,7 +661,7 @@ class MahavishnuSettings(BaseSettings):
         description="Enable Oneiric OTel storage adapter"
     )
     otel_storage_connection_string: str = Field(
-        default="postgresql://user:pass@localhost:5432/mahavishnu",
+        default="postgresql://user@localhost:5432/mahavishnu",
         description="PostgreSQL connection string for OTel storage"
     )
     otel_storage_embedding_cache_size: int = Field(
@@ -684,7 +684,7 @@ class OTelStorageSettings(BaseSettings):
 
     # Database connection
     connection_string: str = Field(
-        default="postgresql://user:pass@localhost:5432/otel"
+        default="postgresql://user@localhost:5432/otel"
     )
 
     # Embedding

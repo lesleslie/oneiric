@@ -17,7 +17,7 @@ from oneiric.adapters.observability.settings import OTelStorageSettings
 def otel_settings():
     """Create test OTel storage settings."""
     return OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"  # betterleaks:allow -- synthetic test input
     )
 
 
@@ -61,7 +61,7 @@ async def otel_adapter(otel_settings):
                 host="localhost",
                 port=5432,
                 user="postgres",
-                password="postgres",
+                password="postgres",  # betterleaks:allow -- synthetic test input
                 database="otel_test",
             ),
             timeout=2.0,
@@ -199,7 +199,7 @@ async def test_store_trace_auto_flush_on_batch_size(otel_adapter):
                 host="localhost",
                 port=5432,
                 user="postgres",
-                password="postgres",
+                password="postgres",  # betterleaks:allow -- synthetic test input
                 database="otel_test",
             ),
             timeout=2.0,
@@ -212,7 +212,7 @@ async def test_store_trace_auto_flush_on_batch_size(otel_adapter):
     from oneiric.adapters.observability.settings import OTelStorageSettings
 
     small_batch_settings = OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test",
+        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test",  # betterleaks:allow -- synthetic test input
         batch_size=5,  # Small batch size for testing
     )
 

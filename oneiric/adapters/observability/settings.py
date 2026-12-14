@@ -25,7 +25,7 @@ class OTelStorageSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="allow")
 
     connection_string: str = Field(
-        default="postgresql://postgres:postgres@localhost:5432/otel",
+        default="postgresql://postgres@localhost:5432/otel",
         description="PostgreSQL connection string with pgvector extension",
     )
 

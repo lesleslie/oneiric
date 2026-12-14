@@ -33,8 +33,9 @@
 # === Connection Settings ===
 
 # AMQP connection URL
-# Default: guest:guest@localhost:5672 (LavinMQ default)
-amqp_url: "amqp://guest:guest@localhost:5672/"
+# Local AMQP clients use the broker's guest defaults when userinfo is absent.
+# For other brokers, configure amqp_url in private settings or supply credentials_secret.
+amqp_url: "amqp://localhost:5672/"
 
 # MQTT broker settings
 mqtt_host: "localhost"

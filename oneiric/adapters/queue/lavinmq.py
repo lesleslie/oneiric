@@ -61,7 +61,7 @@ class LavinMQSettings(BaseModel):
 
     # Connection settings
     amqp_url: str = Field(
-        default="amqp://guest:guest@localhost:5672/",
+        default="amqp://localhost:5672/",
         description="AMQP connection URL for LavinMQ.",
     )
     mqtt_host: str = Field(

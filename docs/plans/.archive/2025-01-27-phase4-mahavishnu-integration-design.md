@@ -126,7 +126,7 @@ class MahavishnuSettings(MCPServerSettings):
         description="Storage backend: 'otlp', 'postgresql', or 'both'"
     )
     otel_storage_connection_string: str | None = Field(
-        default="postgresql://postgres:postgres@localhost:5432/otel",
+        default="postgresql://postgres@localhost:5432/otel",
         description="PostgreSQL connection string"
     )
 
@@ -517,7 +517,7 @@ async def mahavishnu_with_otel_storage():
 
     settings = MahavishnuSettings(
         otel_storage_backend="postgresql",
-        otel_storage_connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        otel_storage_connection_string="postgresql://postgres@localhost:5432/otel_test"
     )
 
     obs_manager = ObservabilityManager(settings)

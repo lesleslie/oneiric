@@ -216,15 +216,13 @@ async def test_scp_init_asyncssh_with_password_and_key() -> None:
             host="host.example.com",
             username="user",
             password=SecretStr("secret"),
-            private_key="-----BEGIN RSA PRIVATE KEY-----",
+            private_key="synthetic-client-key",
         ),
         asyncssh_module=module,
     )
     await adapter.init()
     assert connect_kwargs_captured[0]["password"] == "secret"
-    assert (
-        "-----BEGIN RSA PRIVATE KEY-----" in connect_kwargs_captured[0]["client_keys"]
-    )
+    assert "synthetic-client-key" in connect_kwargs_captured[0]["client_keys"]
 
 
 @pytest.mark.asyncio

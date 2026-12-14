@@ -103,7 +103,7 @@ def adapter(fake_queue: FakeQueue) -> RabbitMQQueueAdapter:
     def queue_factory() -> FakeQueue:
         return fake_queue
 
-    settings = RabbitMQQueueSettings(url="amqp://guest:guest@localhost/", queue="demo")
+    settings = RabbitMQQueueSettings(url="amqp://guest:guest@localhost/", queue="demo")  # betterleaks:allow -- synthetic test input
     return RabbitMQQueueAdapter(
         settings,
         connection_factory=connection_factory,
@@ -176,7 +176,7 @@ async def test_rabbitmq_cleanup_closes_channel_and_connection() -> None:
 
     # No channel/queue factory — forces _ensure_connection path, sets _connection and _channel
     adapter = RabbitMQQueueAdapter(
-        RabbitMQQueueSettings(url="amqp://guest:guest@localhost/", queue="demo"),
+        RabbitMQQueueSettings(url="amqp://guest:guest@localhost/", queue="demo"),  # betterleaks:allow -- synthetic test input
         connection_factory=lambda kwargs: connection,
     )
     await adapter.init()

@@ -311,7 +311,7 @@ from oneiric.actions.data import DataSanitizeAction, DataSanitizeSettings
 action = DataSanitizeAction(
     settings=DataSanitizeSettings(mask_fields=["password", "token"]),
 )
-result = await action.execute({"data": {"name": "x", "password": "secret"}})
+result = await action.execute({"data": {"name": "x", "password": "<set-at-runtime>"}})
 sanitized = result["data"]
 ```
 

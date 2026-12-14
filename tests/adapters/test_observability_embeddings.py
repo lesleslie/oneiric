@@ -182,7 +182,7 @@ def test_otel_storage_settings_rejects_non_postgresql_scheme() -> None:
     from oneiric.adapters.observability.settings import OTelStorageSettings
 
     with pytest.raises(ValueError, match="postgresql://"):
-        OTelStorageSettings(connection_string="mysql://user:pass@host/db")
+        OTelStorageSettings(connection_string="mysql://user:pass@host/db")  # betterleaks:allow -- synthetic test input
 
 
 # ---------------------------------------------------------------------------

@@ -130,7 +130,7 @@ def load_catalogue(
     providers = [
         {**provider, "name": name} for name, provider in data["providers"].items()
     ]
-    catalogue = Catalogue.model_validate({**data, "providers": providers})
+    catalogue = Catalogue.model_validate(data | {"providers": providers})
     logger.info(
         "Loaded routing catalogue (%s): providers=%d fallback_chain=%s",
         sources,

@@ -335,7 +335,7 @@ services:
     ports:
       - "3000:3000"  # Grafana UI
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD}
 
   # Elasticsearch (Logs)
   elasticsearch:

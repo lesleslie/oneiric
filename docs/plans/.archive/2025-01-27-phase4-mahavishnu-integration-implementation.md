@@ -641,7 +641,7 @@ async def test_mahavishnu_can_store_traces():
     from oneiric.adapters.observability.types import TraceData
 
     settings = OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres@localhost:5432/otel_test"
     )
 
     class TestAdapter(OTelStorageAdapter):

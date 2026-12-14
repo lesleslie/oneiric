@@ -25,12 +25,15 @@ async def test_mahavishnu_can_store_traces():
                 host="localhost",
                 port=5432,
                 user="postgres",
-                password="postgres",
                 database="otel_test",
             ),
             timeout=2.0,
         )
         await conn.close()
+    except asyncpg.InvalidPasswordError:
+        pytest.fail(
+            "Configure PostgreSQL test authentication via PGPASSFILE or PGPASSWORD"
+        )
     except Exception:
         pytest.skip("PostgreSQL database not available - skipping integration test")
 
@@ -39,7 +42,7 @@ async def test_mahavishnu_can_store_traces():
     from oneiric.adapters.observability.settings import OTelStorageSettings
 
     settings = OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres@localhost:5432/otel_test"
     )
 
     class TestAdapter(OTelStorageAdapter):

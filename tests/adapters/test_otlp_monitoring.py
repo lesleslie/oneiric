@@ -675,7 +675,7 @@ def test_ordinary_host_with_allow_insecure_is_still_allowed() -> None:
 
 
 def test_error_message_does_not_leak_endpoint_userinfo() -> None:
-    """The endpoint may carry `http://user:pass@host` — that must not be logged.
+    """The endpoint may carry `http://user:pass@host` — that must not be logged.  # betterleaks:allow -- synthetic test input
 
     The error message is written to logs, so it reports only the scheme and
     the sanitised host. The port is not sensitive and is kept.

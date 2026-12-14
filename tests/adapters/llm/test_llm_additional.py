@@ -20,7 +20,7 @@ class TestLLMSecuritySanitizer:
                 "failed with <redacted>",
             ),
             (
-                "token=eyJhbGciOiJIUzI1NiJ9.abc123def456ghi789",
+                "token=eyJhbGciOiJIUzI1NiJ9.abc123def456ghi789",  # betterleaks:allow -- synthetic test input
                 "token=<redacted>",
             ),
             (

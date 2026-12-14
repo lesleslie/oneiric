@@ -113,7 +113,7 @@ async def otel_db_session():
     This fixture requires a running PostgreSQL instance with pgvector extension:
     - Database: otel_test
     - User: postgres
-    - Password: postgres
+    - Authentication: libpq environment or password file
     - Host: localhost
     - Port: 5432
 
@@ -133,17 +133,20 @@ async def otel_db_session():
                 host="localhost",
                 port=5432,
                 user="postgres",
-                password="postgres",
                 database="otel_test",
             ),
             timeout=2.0,
         )
         await conn.close()
+    except asyncpg.InvalidPasswordError:
+        pytest.fail(
+            "Configure PostgreSQL test authentication via PGPASSFILE or PGPASSWORD"
+        )
     except Exception:
         pytest.skip("PostgreSQL database not available - skipping integration test")
 
     engine = create_async_engine(
-        "postgresql+asyncpg://postgres:postgres@localhost:5432/otel_test"
+        "postgresql+asyncpg://postgres@localhost:5432/otel_test"
     )
     async_session = async_sessionmaker(bind=engine, expire_on_commit=False)
 

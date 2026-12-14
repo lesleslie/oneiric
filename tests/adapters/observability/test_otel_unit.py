@@ -21,7 +21,7 @@ class _ConcreteAdapter(OTelStorageAdapter):
 
 def _make_adapter() -> _ConcreteAdapter:
     settings = OTelStorageSettings(
-        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"
+        connection_string="postgresql://postgres:postgres@localhost:5432/otel_test"  # betterleaks:allow -- synthetic test input
     )
     return _ConcreteAdapter(settings=settings)
 

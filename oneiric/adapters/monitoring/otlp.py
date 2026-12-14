@@ -217,7 +217,7 @@ def _parse_endpoint(endpoint: str) -> tuple[str, str, int | None]:
 def _endpoint_display(endpoint: str) -> str:
     """A loggable rendering of the endpoint: scheme, host and port only.
 
-    The endpoint may carry ``http://user:pass@host`` userinfo, a query
+    The endpoint may carry userinfo (a username and password), a query
     string or a fragment. None of that belongs in an exception message that
     gets logged, so only the scheme and the sanitised host are reported. The
     port is not sensitive and is kept.

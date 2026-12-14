@@ -58,7 +58,7 @@ async def test_pgvector_helpers_and_connection_kwargs() -> None:
         host="db",
         port=5432,
         user="user",
-        password="secret",
+        password="secret",  # betterleaks:allow -- synthetic test input
         database="app",
         db_schema="data",
         ssl=True,
@@ -377,10 +377,10 @@ async def test_create_client_default_factory(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_connection_kwargs_dsn() -> None:
     """_connection_kwargs returns {dsn: ...} when dsn is set (line 332)."""
-    settings = PgvectorSettings(dsn="postgresql://user:pass@host/db")
+    settings = PgvectorSettings(dsn="postgresql://user:pass@host/db")  # betterleaks:allow -- synthetic test input
     adapter = PgvectorAdapter(settings)
     kwargs = adapter._connection_kwargs()
-    assert kwargs == {"dsn": "postgresql://user:pass@host/db"}
+    assert kwargs == {"dsn": "postgresql://user:pass@host/db"}  # betterleaks:allow -- synthetic test input
 
 
 def test_distance_operator_euclidean() -> None:

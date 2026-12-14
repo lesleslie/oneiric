@@ -62,7 +62,7 @@ def test_a_three_segment_jwt_is_fully_redacted() -> None:
 
 
 def test_a_quoted_base64_secret_is_redacted() -> None:
-    secret = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MDEyMzQ1Ng=="
+    secret = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MDEyMzQ1Ng=="  # betterleaks:allow -- synthetic test input
     sanitized = sanitize_error(f'payload="{secret}"')
     assert secret not in sanitized
 
@@ -291,7 +291,7 @@ def test_the_logged_base_url_carries_no_userinfo(
         OpenAICompatibleProvider(
             ProviderConfig(
                 name="minimax",
-                base_url="https://user:hunter2@api.minimax.io/v1",
+                base_url="https://user:hunter2@api.minimax.io/v1",  # betterleaks:allow -- synthetic test input
             )
         )
 

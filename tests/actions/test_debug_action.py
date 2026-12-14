@@ -131,6 +131,6 @@ def test_debug_merge_scrub_fields_bytes_raises() -> None:
 
 def test_debug_scrub_list_branch() -> None:
     action = DebugConsoleAction()
-    result = action._scrub([{"password": "s3cr3t"}, {"ok": True}], {"password"})
+    result = action._scrub([{"password": "s3cr3t"}, {"ok": True}], {"password"})  # betterleaks:allow -- synthetic test input
     assert result[0]["password"] == "***"
     assert result[1]["ok"] is True
