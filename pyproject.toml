@@ -560,13 +560,22 @@ nosql = [
     "asyncssh>=2.24.0",
 ]
 vector = [
-    "pinecone>=6.0.0",
+    # Temporary security cap (owner: Oneiric maintainers; review by 2027-01-15).
+    # Pinecone 8+ pulls orjson, with no fixed release for PYSEC-2026-4403
+    # through PYSEC-2026-4406: https://osv.dev/vulnerability/PYSEC-2026-4403
+    # Pinecone 7.0.2 through 7.3.0 require the assistant plugin, which caps
+    # packaging below 25 across the shared lock. Use 7.0.1 to avoid both
+    # constraints; the adapter does not use the assistant plugin.
+    # Remove both caps when a supported SDK allows current packaging and
+    # locks without orjson or with an orjson version cleared of all four
+    # advisories. First run the Python 3.14 adapter test and full lock scan.
+    "pinecone>=6.0.0,<=7.0.1",
     "qdrant-client>=1.18.0",
     "pgvector>=0.4.2",
     "asyncpg>=0.31.0",
 ]
 "vector-pinecone" = [
-    "pinecone>=6.0.0",
+    "pinecone>=6.0.0,<=7.0.1",
 ]
 "vector-pgvector" = [
     "pgvector>=0.4.2",

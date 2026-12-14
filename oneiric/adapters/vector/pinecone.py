@@ -319,11 +319,9 @@ class PineconeAdapter(VectorBase[PineconeSettings]):
         index = await self._get_index()
 
         try:
-            fetch_params: dict[str, Any] = {
-                "ids": ids,
-                "include_metadata": True,
-                "include_values": include_vectors,
-            }
+            # Fetch always returns the stored values and metadata. Only query
+            # accepts include_values and include_metadata.
+            fetch_params: dict[str, Any] = {"ids": ids}
 
             if collection and collection != "default":
                 fetch_params["namespace"] = collection
@@ -331,11 +329,11 @@ class PineconeAdapter(VectorBase[PineconeSettings]):
             response = index.fetch(**fetch_params)
 
             documents = []
-            for doc_id, vector_data in response.get("vectors", {}).items():
+            for doc_id, vector_data in response.vectors.items():
                 doc = VectorDocument(
                     id=doc_id,
-                    vector=vector_data.get("values", []) if include_vectors else [],
-                    metadata=vector_data.get("metadata", {}),
+                    vector=(vector_data.values or []) if include_vectors else [],
+                    metadata=vector_data.metadata or {},
                 )
                 documents.append(doc)
 

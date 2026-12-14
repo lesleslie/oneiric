@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from pydantic import SecretStr
 
@@ -29,9 +31,11 @@ class FakeIndex:
     def delete(self, **kwargs: object) -> None:
         self.deletes.append(kwargs)
 
-    def fetch(self, **kwargs: object) -> dict[str, object]:
+    def fetch(self, **kwargs: object) -> SimpleNamespace:
         self.fetches.append(kwargs)
-        return {"vectors": {"doc-1": {"values": [1.0], "metadata": {"k": "v"}}}}
+        return SimpleNamespace(
+            vectors={"doc-1": SimpleNamespace(values=[1.0], metadata={"k": "v"})}
+        )
 
     def describe_index_stats(self, **kwargs: object) -> dict[str, object]:
         return {
@@ -223,7 +227,7 @@ async def test_pinecone_init_creates_index_when_not_found(
             pass
 
         def describe_index(self, name: str) -> None:
-            raise Exception("not found")
+            raise RuntimeError("not found")
 
         def create_index(self, **kwargs: Any) -> None:
             pass
