@@ -303,7 +303,7 @@ class TestSubstrateE2E:
             session_id = _init_session(client, "operator:alice")
             status, body = _call_tool(
                 client,
-                tool_name="read_settings",
+                tool_name="oneiric_read_settings",
                 arguments={},
                 bearer="operator:alice",
                 session_id=session_id,
@@ -343,7 +343,7 @@ class TestSubstrateE2E:
             session_id = _init_session(client, "operator:alice")
             status, body = _call_tool(
                 client,
-                tool_name="write_settings",
+                tool_name="oneiric_write_settings",
                 arguments={"version": "v1", "source": "e2e"},
                 bearer="operator:alice",
                 session_id=session_id,
@@ -379,7 +379,7 @@ class TestSubstrateE2E:
             session_id = _init_session(client, "reader:alice")
             status, body = _call_tool(
                 client,
-                tool_name="write_settings",
+                tool_name="oneiric_write_settings",
                 arguments={"version": "v1"},
                 bearer="reader:alice",
                 session_id=session_id,
@@ -417,7 +417,7 @@ class TestSubstrateE2E:
                 json={
                     "jsonrpc": "2.0",
                     "method": "tools/call",
-                    "params": {"name": "read_settings", "arguments": {}},
+                    "params": {"name": "oneiric_read_settings", "arguments": {}},
                     "id": 1,
                 },
             )
@@ -455,7 +455,7 @@ class TestOversizePayloadRejection:
                     "jsonrpc": "2.0",
                     "method": "tools/call",
                     "params": {
-                        "name": "write_settings",
+                        "name": "oneiric_write_settings",
                         "arguments": {"version": "v1", "metadata": {"big": big}},
                     },
                     "id": 1,

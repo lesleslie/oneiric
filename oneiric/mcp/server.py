@@ -324,7 +324,7 @@ def _register_substrate_tools(
         service_name=service_name,
         allow_anonymous=not auth_enabled,
     )
-    async def read_settings() -> dict[str, Any]:
+    async def oneiric_read_settings() -> dict[str, Any]:
         """Return the current settings record + history."""
         feed = feeds["settings"]
         try:
@@ -353,7 +353,7 @@ def _register_substrate_tools(
         service_name=service_name,
         allow_anonymous=not auth_enabled,
     )
-    async def write_settings(
+    async def oneiric_write_settings(
         version: str,
         source: str | None = None,
         metadata: dict[str, Any] | None = None,
@@ -381,7 +381,7 @@ def _register_substrate_tools(
         service_name=service_name,
         allow_anonymous=not auth_enabled,
     )
-    async def read_context() -> dict[str, Any]:
+    async def oneiric_read_context() -> dict[str, Any]:
         """Return the current ContextVersion per tenant + history."""
         feed = feeds["context"]
         try:
@@ -414,7 +414,7 @@ def _register_substrate_tools(
         service_name=service_name,
         allow_anonymous=not auth_enabled,
     )
-    async def write_context(
+    async def oneiric_write_context(
         tenant_id: str,
         version: str,
         kind: str | None = None,
@@ -450,7 +450,7 @@ def _register_substrate_tools(
         service_name=service_name,
         allow_anonymous=not auth_enabled,
     )
-    async def read_progress() -> dict[str, Any]:
+    async def oneiric_read_progress() -> dict[str, Any]:
         """Return the progress snapshots per workflow."""
         feed = feeds["progress"]
         try:
@@ -484,7 +484,7 @@ def _register_substrate_tools(
         service_name=service_name,
         allow_anonymous=not auth_enabled,
     )
-    async def write_progress(
+    async def oneiric_write_progress(
         workflow_id: str,
         stage: str,
         percent: int,
@@ -543,7 +543,7 @@ def _register_scheduler_tools(
             "scheduler-processor-missing",
             extra={
                 "component": "oneiric.mcp",
-                "tool": "schedule_task",
+                "tool": "oneiric_schedule_task",
                 "remediation": (
                     "Wire a WorkflowTaskProcessor in the production loader "
                     "before calling build_mcp_server()."
@@ -561,7 +561,7 @@ def _register_scheduler_tools(
         service_name=service_name,
         allow_anonymous=not auth_enabled,
     )
-    async def schedule_task(
+    async def oneiric_schedule_task(
         workflow: str,
         context: dict[str, Any] | None = None,
         checkpoint: dict[str, Any] | None = None,
@@ -681,14 +681,14 @@ def _register_contract_info_tool(
             },
             "tool_groups": {
                 "substrate_state": [
-                    "read_settings",
-                    "write_settings",
-                    "read_context",
-                    "write_context",
-                    "read_progress",
-                    "write_progress",
+                    "oneiric_read_settings",
+                    "oneiric_write_settings",
+                    "oneiric_read_context",
+                    "oneiric_write_context",
+                    "oneiric_read_progress",
+                    "oneiric_write_progress",
                 ],
-                "scheduler": ["schedule_task"],
+                "scheduler": ["oneiric_schedule_task"],
                 "adapter_registry": [
                     "store_adapter",
                     "get_adapter",

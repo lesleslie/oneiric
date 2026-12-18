@@ -201,7 +201,7 @@ class TestSubstrateReadsRequireReadPermission:
                 json={
                     "jsonrpc": "2.0",
                     "method": "tools/call",
-                    "params": {"name": "read_settings", "arguments": {}},
+                    "params": {"name": "oneiric_read_settings", "arguments": {}},
                     "id": 2,
                 },
             )
@@ -211,7 +211,7 @@ class TestSubstrateReadsRequireReadPermission:
         # Decorator's safe-default message proves @require_auth fired.
         # NOT a middleware AuthError (those carry their own specific
         # message; see test_invalid_token_rejected below).
-        assert "Authentication required for read_settings" in body
+        assert "Authentication required for oneiric_read_settings" in body
         assert '"isError":true' in body
 
 
@@ -239,7 +239,7 @@ class TestSubstrateWritesRequireWritePermission:
         """Positive: operator (READ + WRITE) succeeds."""
         mcp = _build_with_auth(tmp_path)
         tool = next(
-            t for t in await mcp.list_tools() if t.name == "write_settings"
+            t for t in await mcp.list_tools() if t.name == "oneiric_write_settings"
         )
         handle = self._seed(frozenset({Permission.READ, Permission.WRITE}))
         try:
@@ -252,7 +252,7 @@ class TestSubstrateWritesRequireWritePermission:
         """Negative: reader (READ only) → InsufficientPermissionError."""
         mcp = _build_with_auth(tmp_path)
         tool = next(
-            t for t in await mcp.list_tools() if t.name == "write_settings"
+            t for t in await mcp.list_tools() if t.name == "oneiric_write_settings"
         )
         handle = self._seed(frozenset({Permission.READ}))
         try:
@@ -265,7 +265,7 @@ class TestSubstrateWritesRequireWritePermission:
         """Positive: reader (READ) succeeds on a read tool."""
         mcp = _build_with_auth(tmp_path)
         tool = next(
-            t for t in await mcp.list_tools() if t.name == "read_settings"
+            t for t in await mcp.list_tools() if t.name == "oneiric_read_settings"
         )
         handle = self._seed(frozenset({Permission.READ}))
         try:
@@ -300,7 +300,7 @@ class TestSubstrateWritesRequireWritePermission:
             health_feeds=feeds,
         )
         tool = next(
-            t for t in await mcp.list_tools() if t.name == "schedule_task"
+            t for t in await mcp.list_tools() if t.name == "oneiric_schedule_task"
         )
         handle = self._seed(frozenset({Permission.READ, Permission.WRITE}))
         try:
@@ -379,7 +379,7 @@ class TestTokenValidation:
                 json={
                     "jsonrpc": "2.0",
                     "method": "tools/call",
-                    "params": {"name": "read_settings", "arguments": {}},
+                    "params": {"name": "oneiric_read_settings", "arguments": {}},
                     "id": 2,
                 },
             )
@@ -425,7 +425,7 @@ class TestTokenValidation:
         handle = seed_principal(expired)
         try:
             tool = next(
-                t for t in await mcp.list_tools() if t.name == "read_settings"
+                t for t in await mcp.list_tools() if t.name == "oneiric_read_settings"
             )
             # Documented gap: expired principal IS accepted. The
             # decorator doesn't check expires_at — that's a provider
@@ -508,7 +508,7 @@ class TestTokenValidation:
                 json={
                     "jsonrpc": "2.0",
                     "method": "tools/call",
-                    "params": {"name": "read_settings", "arguments": {}},
+                    "params": {"name": "oneiric_read_settings", "arguments": {}},
                     "id": 2,
                 },
             )
@@ -658,16 +658,18 @@ class TestTokenValidation:
         assert '"isError":true' not in body
         assert '"error"' not in body
         # Sanity: all 7 substrate/scheduler tools are exposed.
-        # (read_settings + write_settings + read_context + write_context +
-        #  read_progress + write_progress + schedule_task = 7.)
+        # (oneiric_read_settings + oneiric_write_settings +
+        #  oneiric_read_context + oneiric_write_context +
+        #  oneiric_read_progress + oneiric_write_progress +
+        #  oneiric_schedule_task = 7.)
         for tool_name in (
-            "read_settings",
-            "write_settings",
-            "read_context",
-            "write_context",
-            "read_progress",
-            "write_progress",
-            "schedule_task",
+            "oneiric_read_settings",
+            "oneiric_write_settings",
+            "oneiric_read_context",
+            "oneiric_write_context",
+            "oneiric_read_progress",
+            "oneiric_write_progress",
+            "oneiric_schedule_task",
         ):
             assert f'"name":"{tool_name}"' in body, (
                 f"tool {tool_name!r} missing from inventory: {body[:500]!r}"

@@ -134,7 +134,7 @@ class TestBuildMcpServer:
             store=store, processor=_FakeProcessor(), health_feeds=feeds,
         )
         tool = next(
-            t for t in await mcp.list_tools() if t.name == "read_settings"
+            t for t in await mcp.list_tools() if t.name == "oneiric_read_settings"
         )
         with pytest.raises(AuthenticationRequiredError):
             await tool.fn()
@@ -158,7 +158,7 @@ class TestBuildMcpServer:
             store=store, processor=_FakeProcessor(), health_feeds=feeds,
         )
         tool = next(
-            t for t in await mcp.list_tools() if t.name == "read_settings"
+            t for t in await mcp.list_tools() if t.name == "oneiric_read_settings"
         )
         assert await tool.fn() is not None
 
@@ -246,17 +246,17 @@ class TestSubstrateTools:
         mcp, _, _ = self._build(tmp_path)
         names = {t.name for t in await mcp.list_tools()}
         assert {
-            "read_settings",
-            "write_settings",
-            "read_context",
-            "write_context",
-            "read_progress",
-            "write_progress",
+            "oneiric_read_settings",
+            "oneiric_write_settings",
+            "oneiric_read_context",
+            "oneiric_write_context",
+            "oneiric_read_progress",
+            "oneiric_write_progress",
         } <= names
 
     async def test_read_settings_empty(self, tmp_path) -> None:
         mcp, _, _ = self._build(tmp_path)
-        fn = await self._tool(mcp, "read_settings")
+        fn = await self._tool(mcp, "oneiric_read_settings")
         result = await self._with_principal(fn())
         assert result["current"] is None
         assert result["history"] == []
@@ -268,7 +268,7 @@ class TestSubstrateTools:
         store.write_settings(
             SimpleNamespace(model_dump=lambda: {"version": "v1", "source": None})
         )
-        fn = await self._tool(mcp, "read_settings")
+        fn = await self._tool(mcp, "oneiric_read_settings")
         result = await self._with_principal(fn())
         assert result["current"]["payload"]["version"] == "v1"
         assert len(result["history"]) == 1
@@ -277,7 +277,7 @@ class TestSubstrateTools:
 
     async def test_write_settings_appends_and_records(self, tmp_path) -> None:
         mcp, store, feeds = self._build(tmp_path)
-        fn = await self._tool(mcp, "write_settings")
+        fn = await self._tool(mcp, "oneiric_write_settings")
         result = await self._with_principal(
             fn(version="v1", source="test")
         )
@@ -291,7 +291,7 @@ class TestSubstrateTools:
 
     async def test_write_settings_rejects_oversize_metadata(self, tmp_path) -> None:
         mcp, _, _ = self._build(tmp_path)
-        fn = await self._tool(mcp, "write_settings")
+        fn = await self._tool(mcp, "oneiric_write_settings")
         with pytest.raises(ValidationError):
             await self._with_principal(
                 fn(version="v1", metadata={"k": "x" * 1025})
@@ -321,7 +321,7 @@ class TestSubstrateTools:
                 }
             ),
         )
-        fn = await self._tool(mcp, "read_context")
+        fn = await self._tool(mcp, "oneiric_read_context")
         result = await self._with_principal(fn())
         assert result["tenant_total"] == 2
         tenant_ids = {t["tenant_id"] for t in result["tenants"]}
@@ -329,7 +329,7 @@ class TestSubstrateTools:
 
     async def test_read_context_empty(self, tmp_path) -> None:
         mcp, _, _ = self._build(tmp_path)
-        fn = await self._tool(mcp, "read_context")
+        fn = await self._tool(mcp, "oneiric_read_context")
         result = await self._with_principal(fn())
         assert result["tenant_total"] == 0
         assert result["tenants"] == []
@@ -338,7 +338,7 @@ class TestSubstrateTools:
 
     async def test_write_context_appends_to_tenant(self, tmp_path) -> None:
         mcp, store, feeds = self._build(tmp_path)
-        fn = await self._tool(mcp, "write_context")
+        fn = await self._tool(mcp, "oneiric_write_context")
         await self._with_principal(
             fn(tenant_id="acme", version="v1")
         )
@@ -382,7 +382,7 @@ class TestSubstrateTools:
                 }
             )
         )
-        fn = await self._tool(mcp, "read_progress")
+        fn = await self._tool(mcp, "oneiric_read_progress")
         result = await self._with_principal(fn())
         assert result["workflow_total"] == 2
         wf_ids = {wf["workflow_id"] for wf in result["workflows"]}
@@ -392,7 +392,7 @@ class TestSubstrateTools:
 
     async def test_write_progress_appends_snapshots(self, tmp_path) -> None:
         mcp, store, feeds = self._build(tmp_path)
-        fn = await self._tool(mcp, "write_progress")
+        fn = await self._tool(mcp, "oneiric_write_progress")
         r1 = await self._with_principal(
             fn(workflow_id="wf-1", stage="start", percent=10)
         )
@@ -408,7 +408,7 @@ class TestSubstrateTools:
 
     async def test_write_progress_rejects_out_of_range_percent(self, tmp_path) -> None:
         mcp, _, _ = self._build(tmp_path)
-        fn = await self._tool(mcp, "write_progress")
+        fn = await self._tool(mcp, "oneiric_write_progress")
         with pytest.raises(ValidationError):
             await self._with_principal(
                 fn(workflow_id="wf-1", stage="start", percent=150)
@@ -460,7 +460,7 @@ class TestSchedulerTool:
         """schedule_task should hand the assembled payload to processor.process."""
         processor = _FakeProcessor()
         mcp = self._build_with_processor(tmp_path, processor=processor)
-        fn = await self._tool(mcp, "schedule_task")
+        fn = await self._tool(mcp, "oneiric_schedule_task")
         result = await self._with_principal(
             fn(workflow="my-workflow", context={"k": "v"})
         )
