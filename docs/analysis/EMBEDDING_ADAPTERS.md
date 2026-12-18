@@ -114,10 +114,12 @@ settings = OpenAIEmbeddingSettings(
     model="text-embedding-3-small",  # or 3-large, ada-002
     organization="org-...",  # Optional
     batch_size=100,  # Process up to 100 texts at once
-    normalize_embeddings=True,  # L2 normalize vectors
     requests_per_minute=3000,  # Rate limiting
 )
 ```
+
+The public embedding API always returns L2-normalized (unit-length)
+vectors, so there is no normalization knob to set.
 
 ### Usage
 
@@ -339,14 +341,19 @@ settings = OpenAIEmbeddingSettings(
 ### Vector Normalization
 
 ```python
-from oneiric.adapters.embedding import VectorNormalization
-
 settings = OpenAIEmbeddingSettings(
-    normalize_embeddings=True,  # Enable normalization
-    normalization=VectorNormalization.L2,  # L2 norm (unit vectors)
+    model="text-embedding-3-large",
 )
 
-# Normalized vectors are better for cosine similarity
+# The public embedding API always returns L2-normalized (unit-length)
+# vectors -- normalized vectors are what cosine similarity wants, and
+# every caller gets them. There is no `normalize_embeddings` and no
+# `normalization` setting: the settings class accepts neither, and
+# `EmbeddingBaseSettings` sets `extra="allow"`, so passing one would
+# have been accepted, stored and never read.
+#
+# `VectorNormalization` still exists for utilities that re-normalize a
+# hand-built vector. It is not a settings field.
 ```
 
 ### Custom Dimensions (v3 models)
@@ -377,7 +384,7 @@ adapter = await lifecycle.activate("adapter", "embedding")
 is_healthy = await lifecycle.probe_instance_health("adapter", "embedding")
 
 # Hot-swap providers
-adapter = await lifecycle.swap("adapter", "embedding", provider="sentence_transformers")
+adapter = await lifecycle.swap("adapter", "embedding", provider="openai")
 
 # Get status
 status = lifecycle.get_status("adapter", "embedding")
