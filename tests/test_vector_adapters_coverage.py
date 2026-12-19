@@ -2266,9 +2266,11 @@ class TestPineconeGet:
     @pytest.mark.asyncio
     async def test_get_with_vectors(self) -> None:
         index = FakePineconeIndex()
-        index.fetch = lambda **kw: {  # ty: ignore[invalid-assignment] — free lambda to bound-method slot
-            "vectors": {"g1": {"values": [1.0, 2.0], "metadata": {"k": "v"}}}
-        }
+        index.fetch = lambda **kw: SimpleNamespace(  # ty: ignore[invalid-assignment] — free lambda to bound-method slot
+            vectors={
+                "g1": SimpleNamespace(values=[1.0, 2.0], metadata={"k": "v"})
+            }
+        )
 
         adapter = PineconeAdapter(PineconeSettings(api_key=SecretStr("key")))
         adapter._index = index
@@ -2282,9 +2284,9 @@ class TestPineconeGet:
     @pytest.mark.asyncio
     async def test_get_without_vectors(self) -> None:
         index = FakePineconeIndex()
-        index.fetch = lambda **kw: {  # ty: ignore[invalid-assignment] — free lambda to bound-method slot
-            "vectors": {"g1": {"values": [1.0], "metadata": {}}}
-        }
+        index.fetch = lambda **kw: SimpleNamespace(  # ty: ignore[invalid-assignment] — free lambda to bound-method slot
+            vectors={"g1": SimpleNamespace(values=[1.0], metadata={})}
+        )
 
         adapter = PineconeAdapter(PineconeSettings(api_key=SecretStr("key")))
         adapter._index = index
