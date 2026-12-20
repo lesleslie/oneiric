@@ -133,9 +133,9 @@ def _build_warm_feeds() -> dict[str, HealthFeedState]:
     (``FEED_NEVER_POPULATED`` → DEGRADED → 503). Pre-warming bumps
     ``cycles_total`` to 1 and resets the error window so the
     ``WARMING_UP_EMPTY_FEED`` reason applies instead (HTTP 200). With
-    three substrate feeds (settings/context/progress) all keyed into
-    the same ``/health`` body, an unwarmed feed forces the aggregate
-    to 503 even on a freshly-booted server. That cascades:
+    all four substrate feeds (settings/context/progress/runtime_registry)
+    keyed into the same ``/health`` body, an unwarmed feed forces the
+    aggregate to 503 even on a freshly-booted server. That cascades:
     ``launch_with_healthcheck.sh`` uses ``curl -fsS``, which exits
     non-zero on 4xx/5xx, the wrapper kills the Python process, launchd
     sees ``KeepAlive.Crashed=true``, and the server restart-loops
@@ -151,7 +151,7 @@ def _build_warm_feeds() -> dict[str, HealthFeedState]:
     from oneiric.mcp.server import _record_feed_success
 
     feeds = {}
-    for name in ("settings", "context", "progress"):
+    for name in ("settings", "context", "progress", "runtime_registry"):
         feed = HealthFeedState(ingester_running=True)
         _record_feed_success(feed, entities_count=0)
         feeds[name] = feed
@@ -166,11 +166,11 @@ def build_server():
     can be returned directly. The launcher calls ``build_server()`` with
     no args and gets the FastMCP server back.
 
-    The launcher warms only the ``settings`` feed (REQ-004) for the
-    generic HealthFeedState. ``context`` and ``progress`` start unhealthy
-    and populate via tool calls. Oneiric's own ``/health`` body
-    reports substrate feeds, not the launcher-warmed ``settings`` feed
-    — so passing a settings file here is intentionally skipped.
+    The launcher pre-warms all four substrate HealthFeedStates
+    (settings/context/progress/runtime_registry) so a freshly-booted
+    server reports WARMING_UP rather than FAILED. Oneiric's own
+    ``/health`` body reports substrate feeds, so passing a settings file
+    here is intentionally skipped.
     """
     from oneiric.cli.mcp import _load_auth_from_settings
     from oneiric.mcp.config import load_auth_config
