@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from oneiric.adapters.messaging.apns import APNSPushAdapter, APNSPushSettings
@@ -18,7 +20,7 @@ class _FakeAPNSClient:
 
         class Response:
             status = 200
-            headers = {"apns-id": "apns-123"}
+            headers: ClassVar[dict[str, str]] = {"apns-id": "apns-123"}
 
         return Response()
 

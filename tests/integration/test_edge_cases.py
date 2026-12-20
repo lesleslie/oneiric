@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import ClassVar
 from unittest.mock import AsyncMock
 
 import pytest
@@ -33,7 +34,7 @@ class SlowAdapter:
 class LeakyAdapter:
     """Adapter that leaks resources if not cleaned up."""
 
-    instances = []
+    instances: ClassVar[list[LeakyAdapter]] = []
 
     def __init__(self):
         self.data = [0] * 1000  # Allocate memory

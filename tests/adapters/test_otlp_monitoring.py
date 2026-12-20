@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -30,7 +30,7 @@ class _FakeMetricsAPI:
 
 
 class _FakeTracerProvider:
-    instances: list[_FakeTracerProvider] = []
+    instances: ClassVar[list[_FakeTracerProvider]] = []
 
     def __init__(self, resource: Any) -> None:
         self.resource = resource
@@ -46,7 +46,7 @@ class _FakeTracerProvider:
 
 
 class _FakeMeterProvider:
-    instances: list[_FakeMeterProvider] = []
+    instances: ClassVar[list[_FakeMeterProvider]] = []
 
     def __init__(self, resource: Any, metric_readers: list[Any]) -> None:
         self.resource = resource
@@ -73,7 +73,7 @@ class _FakeMetricReader:
 
 
 class _FakeSpanExporter:
-    instances: list[_FakeSpanExporter] = []
+    instances: ClassVar[list[_FakeSpanExporter]] = []
 
     def __init__(self, **kwargs: Any) -> None:
         self.kwargs = kwargs
@@ -81,7 +81,7 @@ class _FakeSpanExporter:
 
 
 class _FakeMetricExporter:
-    instances: list[_FakeMetricExporter] = []
+    instances: ClassVar[list[_FakeMetricExporter]] = []
 
     def __init__(self, **kwargs: Any) -> None:
         self.kwargs = kwargs

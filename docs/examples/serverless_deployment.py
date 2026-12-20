@@ -15,7 +15,10 @@ Run with:
     uv run python docs/examples/serverless_deployment.py
 """
 
+from __future__ import annotations
+
 import asyncio
+from typing import ClassVar
 
 from oneiric.adapters import AdapterBridge, register_builtin_adapters
 from oneiric.core.lifecycle import LifecycleManager
@@ -74,8 +77,8 @@ async def main() -> None:
         # For demo, we'll use minimal settings
         class DemoSettings:
             class Adapters:
-                selections = {}
-                provider_settings = {}
+                selections: ClassVar[dict[str, object]] = {}
+                provider_settings: ClassVar[dict[str, object]] = {}
 
         settings = DemoSettings()
         bridge = AdapterBridge(resolver, lifecycle, settings.adapters)

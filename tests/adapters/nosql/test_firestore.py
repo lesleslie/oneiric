@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -251,7 +251,7 @@ async def test_cleanup_awaitable_close() -> None:
     closed: list[bool] = []
 
     class AsyncCloseClient:
-        store: dict = {}
+        store: ClassVar[dict] = {}
 
         def collection(self, name: str) -> FakeCollection:
             namespace = self.store.setdefault(name, {})

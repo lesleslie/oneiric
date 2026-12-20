@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import ClassVar
 
 import pytest
 from pydantic import SecretStr
@@ -19,7 +20,7 @@ async def test_webpush_send_notification_builds_payload() -> None:
 
         class Response:
             status_code = 201
-            headers = {"Location": "msg-123"}
+            headers: ClassVar[dict[str, str]] = {"Location": "msg-123"}
 
         return Response()
 
@@ -94,7 +95,7 @@ async def test_webpush_send_fallback_message_id() -> None:
     def sender(**_: object) -> object:
         class _Resp:
             status_code = 201
-            headers: dict = {}
+            headers: ClassVar[dict] = {}
 
         return _Resp()
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -196,7 +197,7 @@ async def test_duckdb_init_extension_failure_is_logged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class FailOnInstall:
-        executed: list[str] = []
+        executed: ClassVar[list[str]] = []
 
         def execute(self, sql: str, *_args: object) -> FakeResult:
             self.executed.append(sql)
@@ -421,7 +422,7 @@ async def test_duckdb_fetch_one_exception() -> None:
 @pytest.mark.asyncio
 async def test_duckdb_fetch_df_success() -> None:
     class DFResult:
-        description = ["col"]
+        description: ClassVar[list[str]] = ["col"]
 
         def df(self) -> dict:
             return {"col": [1, 2, 3]}
@@ -447,7 +448,7 @@ async def test_duckdb_fetch_df_success() -> None:
 @pytest.mark.asyncio
 async def test_duckdb_fetch_df_generic_exception() -> None:
     class ErrorResult:
-        description = ["col"]
+        description: ClassVar[list[str]] = ["col"]
 
         def df(self) -> None:
             raise RuntimeError("df failed")
@@ -470,7 +471,7 @@ async def test_duckdb_fetch_df_generic_exception() -> None:
 @pytest.mark.asyncio
 async def test_duckdb_fetch_arrow_success() -> None:
     class ArrowResult:
-        description = ["col"]
+        description: ClassVar[list[str]] = ["col"]
 
         def arrow(self) -> dict:
             return {"col": [1]}
@@ -496,7 +497,7 @@ async def test_duckdb_fetch_arrow_success() -> None:
 @pytest.mark.asyncio
 async def test_duckdb_fetch_arrow_generic_exception() -> None:
     class ErrorResult:
-        description = ["col"]
+        description: ClassVar[list[str]] = ["col"]
 
         def arrow(self) -> None:
             raise RuntimeError("arrow failed")
@@ -548,7 +549,7 @@ async def test_duckdb_execute_fetchall_raises_uses_fallback() -> None:
     """Inner except in execute() sets rowcount=0 when fetchall() raises."""
 
     class BoomFetchall:
-        description = ["col"]
+        description: ClassVar[list[str]] = ["col"]
 
         def fetchall(self) -> None:
             raise RuntimeError("cursor closed")
@@ -573,7 +574,7 @@ async def test_duckdb_fetch_df_with_args() -> None:
     """fetch_df with positional args takes the if-args branch."""
 
     class DFResult:
-        description = ["col"]
+        description: ClassVar[list[str]] = ["col"]
 
         def df(self) -> list[int]:
             return [1, 2]
@@ -601,7 +602,7 @@ async def test_duckdb_fetch_arrow_with_args() -> None:
     """fetch_arrow with positional args takes the if-args branch."""
 
     class ArrowResult:
-        description = ["col"]
+        description: ClassVar[list[str]] = ["col"]
 
         def arrow(self) -> list[int]:
             return [42]
