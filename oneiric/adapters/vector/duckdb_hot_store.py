@@ -37,9 +37,9 @@ import hashlib
 import json
 import logging
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
-from itertools import batched
+from itertools import batched, chain
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -290,6 +290,17 @@ METRICS_SUBSTRATE_JSON_COLUMNS: frozenset[str] = frozenset(
     {"attributes", "buckets_json", "resource"}
 )
 
+# The `uq_metric_point` key, in the order used to compare a row against
+# identities already stored in the table.
+METRICS_SUBSTRATE_IDENTITY_COLUMNS: tuple[str, ...] = (
+    "service_name",
+    "service_namespace",
+    "scope_name",
+    "metric_name",
+    "ts",
+    "attributes",
+)
+
 # Rows per INSERT statement. The statement binds one placeholder per column
 # per row, so an unbounded batch would build an unbounded SQL string; the
 # chunk also bounds how many conflict checks a single statement carries.
@@ -450,6 +461,78 @@ def _metric_point_values(row: Mapping[str, Any]) -> list[Any]:
             value = _canonical_json(value, column)
         values.append(value)
     return values
+
+
+def _metric_chunk_unique_values(
+    chunk: Iterable[Mapping[str, Any]],
+    identity_indexes: list[int],
+) -> list[list[Any]]:
+    """Project one chunk and drop identities repeated within it.
+
+    The first occurrence wins, matching the substrate's first-write-wins
+    rule for a replayed point.
+    """
+    unique: list[list[Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for row in chunk:
+        values = _metric_point_values(row)
+        identity = tuple(values[i] for i in identity_indexes)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        unique.append(values)
+    return unique
+
+
+def _existing_metric_identities(
+    conn: _SerializedConnection,
+    table: str,
+    timestamps: list[Any],
+) -> set[tuple[Any, ...]]:
+    """Look up stored identities at ``timestamps`` through the ``ts`` index."""
+    if not timestamps:
+        return set()
+    ts_placeholders = ", ".join(["?"] * len(timestamps))
+    columns = ", ".join(METRICS_SUBSTRATE_IDENTITY_COLUMNS)
+    existing: set[tuple[Any, ...]] = set()
+    rows = conn.execute(
+        f"SELECT {columns} FROM {table} WHERE ts IN ({ts_placeholders})",
+        timestamps,
+    ).fetchall()
+    for record in rows:
+        attributes = record[-1]
+        if attributes is not None:
+            attributes = _canonical_json(attributes, "attributes")
+        existing.add((*record[:-1], attributes))
+    return existing
+
+
+def _insert_metrics_chunk_sync(
+    conn: _SerializedConnection,
+    table: str,
+    collist: str,
+    slot: str,
+    identity_indexes: list[int],
+    ts_index: int,
+    chunk: Iterable[Mapping[str, Any]],
+) -> int:
+    """Insert the fresh rows of one metric chunk; return how many it wrote."""
+    unique = _metric_chunk_unique_values(chunk, identity_indexes)
+    timestamps = list({values[ts_index] for values in unique})
+    existing = _existing_metric_identities(conn, table, timestamps)
+    fresh = [
+        values
+        for values in unique
+        if tuple(values[i] for i in identity_indexes) not in existing
+    ]
+    if not fresh:
+        return 0
+    params = list(chain.from_iterable(fresh))
+    conn.execute(
+        f"INSERT INTO {table} ({collist}) VALUES {', '.join([slot] * len(fresh))}",
+        params,
+    )
+    return len(fresh)
 
 
 class _SerializedResult:
@@ -993,56 +1076,21 @@ class DuckdbHotStore:
         slot = "(" + ", ".join(["?"] * len(METRICS_SUBSTRATE_COLUMNS)) + ")"
         column_index = {name: i for i, name in enumerate(METRICS_SUBSTRATE_COLUMNS)}
         identity_indexes = [
-            column_index[name]
-            for name in (
-                "service_name",
-                "service_namespace",
-                "scope_name",
-                "metric_name",
-                "ts",
-                "attributes",
-            )
+            column_index[name] for name in METRICS_SUBSTRATE_IDENTITY_COLUMNS
         ]
         ts_index = column_index["ts"]
         inserted = 0
         try:
             for chunk in batched(rows, METRICS_SUBSTRATE_INSERT_CHUNK):
-                unique: list[list[Any]] = []
-                seen: set[tuple[Any, ...]] = set()
-                for row in chunk:
-                    values = _metric_point_values(row)
-                    identity = tuple(values[i] for i in identity_indexes)
-                    if identity in seen:
-                        continue
-                    seen.add(identity)
-                    unique.append(values)
-                timestamps = list({values[ts_index] for values in unique})
-                existing: set[tuple[Any, ...]] = set()
-                if timestamps:
-                    ts_placeholders = ", ".join(["?"] * len(timestamps))
-                    for record in conn.execute(
-                        "SELECT service_name, service_namespace, scope_name, "
-                        "metric_name, ts, attributes "
-                        f"FROM {table} WHERE ts IN ({ts_placeholders})",
-                        timestamps,
-                    ).fetchall():
-                        attributes = record[5]
-                        if attributes is not None:
-                            attributes = _canonical_json(attributes, "attributes")
-                        existing.add((*record[:5], attributes))
-                fresh = [
-                    values
-                    for values in unique
-                    if tuple(values[i] for i in identity_indexes) not in existing
-                ]
-                if fresh:
-                    params = [value for values in fresh for value in values]
-                    conn.execute(
-                        f"INSERT INTO {table} ({collist}) VALUES "
-                        f"{', '.join([slot] * len(fresh))}",
-                        params,
-                    )
-                    inserted += len(fresh)
+                inserted += _insert_metrics_chunk_sync(
+                    conn,
+                    table,
+                    collist,
+                    slot,
+                    identity_indexes,
+                    ts_index,
+                    chunk,
+                )
         except Exception:
             logger.exception("metrics_substrate insert failed")
             record_metrics_substrate_insert_failure()
