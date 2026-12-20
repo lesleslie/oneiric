@@ -866,42 +866,54 @@ class DuckdbHotStore:
         columns = list(rows[0].keys())
         collist = ", ".join(columns)
 
-        # One statement per chunk, not two statements per row.
+        # One indexed lookup plus one INSERT per chunk, not an untargeted
+        # ``ON CONFLICT DO NOTHING``.
         #
-        # The previous shape ran an existence probe
-        # (``SELECT 1 ... WHERE span_id IS NOT DISTINCT FROM ?``) for every
-        # row to work out what would be deduped, then wrote the batch with
-        # ``executemany`` -- which DuckDB executes once per row. A
-        # 1000-row batch was therefore 2000 statements, each its own
-        # transaction, each appending to the WAL and probing the ART
-        # index. Measured through this substrate on duckdb 2.0.1:
-        # 21 ms per row against the batched form's 0.6 ms, and the
-        # per-row cost grew with the table.
+        # The previous shape ran an existence probe for every row and then
+        # wrote with ``executemany`` (21 ms/row and growing with the table),
+        # so it was replaced by one multi-row statement per chunk with
+        # ``ON CONFLICT DO NOTHING RETURNING span_id``. That fixed the
+        # per-row overhead but not the remaining cost: on duckdb 2.0.1 an
+        # untargeted ``ON CONFLICT`` is planned as a Blockwise Nested Loop
+        # anti-join against a full sequential scan of ``spans_substrate``
+        # for every input row. At 9.4M rows (5.6 GB), measured through this
+        # substrate: 1.5s for one replayed row and 21s for 50. A single
+        # 500-row batch therefore holds the store's lock for minutes; span
+        # exports time out at 10s, /health stops answering and the canary
+        # cannot write while they queue behind it.
         #
-        # That is not a micro-optimisation. At that rate a 1000-row OTLP
-        # batch took 21 seconds on the ingest path, which starved the event
-        # loop: the Redis subscriber's 30-second indexing budget expired
-        # and its messages were dropped, and the health endpoint stopped
-        # answering while the process stayed alive. The metrics path
-        # already used the batched form; this makes the spans path match
-        # it.
-        #
-        # The dedup count comes from the statement itself: ``RETURNING``
-        # names the rows that were actually written, so
-        # ``inserted = len(returned)`` and ``deduped = len(rows) -
-        # inserted``. The numbers are identical to the probe-based count --
-        # a row already in the table, and a duplicate within the batch, are
-        # both rows the statement did not write.
+        # The primary key's ART index *is* used for point lookups, so the
+        # dedup is resolved from one ``WHERE span_id IN (...)`` query per
+        # chunk, and only the rows not already present go into a plain
+        # multi-row INSERT. The table constraints remain the backstop: a
+        # missed collision still raises, and NOT NULL is unchanged.
         inserted = 0
         for chunk in batched(rows, SPANS_SUBSTRATE_INSERT_CHUNK):
-            slot = "(" + ", ".join(["?"] * len(columns)) + ")"
-            params = [row.get(c) for row in chunk for c in columns]
-            returned = conn.execute(
-                f"INSERT INTO {table} ({collist}) VALUES {', '.join([slot] * len(chunk))} "
-                f"ON CONFLICT DO NOTHING RETURNING span_id",
-                params,
-            ).fetchall()
-            inserted += len(returned)
+            unique: list[dict[str, Any]] = []
+            seen: set[Any] = set()
+            for row in chunk:
+                span_id = row.get("span_id")
+                if span_id in seen:
+                    continue
+                seen.add(span_id)
+                unique.append(row)
+            placeholders = ", ".join(["?"] * len(unique))
+            existing = {
+                record[0]
+                for record in conn.execute(
+                    f"SELECT span_id FROM {table} WHERE span_id IN ({placeholders})",
+                    [row.get("span_id") for row in unique],
+                ).fetchall()
+            }
+            fresh = [row for row in unique if row.get("span_id") not in existing]
+            if fresh:
+                slot = "(" + ", ".join(["?"] * len(columns)) + ")"
+                params = [row.get(c) for row in fresh for c in columns]
+                conn.execute(
+                    f"INSERT INTO {table} ({collist}) VALUES {', '.join([slot] * len(fresh))}",
+                    params,
+                )
+                inserted += len(fresh)
         return (inserted, len(rows) - inserted)
 
     async def insert_metrics_substrate(
@@ -919,13 +931,19 @@ class DuckdbHotStore:
         point that collides with one already stored is a replay, and is
         dropped.
 
-        The counts come from the statement itself rather than from a
-        pre-insert existence probe. The span path has to probe, because
-        DuckDB's ``executemany`` reports no per-row outcome — but a single
-        multi-row ``VALUES`` statement can ``RETURNING`` the rows it
-        actually wrote. That is both exact and cheaper: one statement, one
-        conflict check per row, and no window between "does it exist?" and
-        "write it" for a concurrent writer to slip into.
+        Duplicates are resolved before the INSERT: one ``WHERE ts IN (...)``
+        lookup against the ``ts`` index reads the existing identities for
+        the timestamps in the chunk, and the rows whose identity is not
+        already present (and whose identity did not repeat earlier in the
+        chunk) go into a plain multi-row ``VALUES`` statement. The table's
+        UNIQUE constraint remains the backstop.
+
+        The earlier shape used ``ON CONFLICT DO NOTHING RETURNING ts``.
+        On duckdb 2.0.1 an untargeted ``ON CONFLICT`` is planned as a
+        Blockwise Nested Loop anti-join that sequentially scans the whole
+        table for every input row — cheap while ``metrics_substrate`` is
+        empty, minutes per batch once it has grown. The pre-lookup keeps
+        the write proportional to the chunk, not to the table.
 
         Each statement is atomic: a row that violates a constraint rolls
         that statement back, so no statement is ever half-written. A batch
@@ -973,17 +991,58 @@ class DuckdbHotStore:
         table = self.metrics_substrate_table
         collist = ", ".join(METRICS_SUBSTRATE_COLUMNS)
         slot = "(" + ", ".join(["?"] * len(METRICS_SUBSTRATE_COLUMNS)) + ")"
+        column_index = {name: i for i, name in enumerate(METRICS_SUBSTRATE_COLUMNS)}
+        identity_indexes = [
+            column_index[name]
+            for name in (
+                "service_name",
+                "service_namespace",
+                "scope_name",
+                "metric_name",
+                "ts",
+                "attributes",
+            )
+        ]
+        ts_index = column_index["ts"]
         inserted = 0
         try:
             for chunk in batched(rows, METRICS_SUBSTRATE_INSERT_CHUNK):
-                params = [value for row in chunk for value in _metric_point_values(row)]
-                returned = conn.execute(
-                    f"INSERT INTO {table} ({collist}) VALUES "
-                    f"{', '.join([slot] * len(chunk))} "
-                    "ON CONFLICT DO NOTHING RETURNING ts",
-                    params,
-                ).fetchall()
-                inserted += len(returned)
+                unique: list[list[Any]] = []
+                seen: set[tuple[Any, ...]] = set()
+                for row in chunk:
+                    values = _metric_point_values(row)
+                    identity = tuple(values[i] for i in identity_indexes)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    unique.append(values)
+                timestamps = list({values[ts_index] for values in unique})
+                existing: set[tuple[Any, ...]] = set()
+                if timestamps:
+                    ts_placeholders = ", ".join(["?"] * len(timestamps))
+                    for record in conn.execute(
+                        "SELECT service_name, service_namespace, scope_name, "
+                        "metric_name, ts, attributes "
+                        f"FROM {table} WHERE ts IN ({ts_placeholders})",
+                        timestamps,
+                    ).fetchall():
+                        attributes = record[5]
+                        if attributes is not None:
+                            attributes = _canonical_json(attributes, "attributes")
+                        existing.add((*record[:5], attributes))
+                fresh = [
+                    values
+                    for values in unique
+                    if tuple(values[i] for i in identity_indexes) not in existing
+                ]
+                if fresh:
+                    params = [value for values in fresh for value in values]
+                    conn.execute(
+                        f"INSERT INTO {table} ({collist}) VALUES "
+                        f"{', '.join([slot] * len(fresh))}",
+                        params,
+                    )
+                    inserted += len(fresh)
         except Exception:
             logger.exception("metrics_substrate insert failed")
             record_metrics_substrate_insert_failure()

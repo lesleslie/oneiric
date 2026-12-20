@@ -398,18 +398,23 @@ async def test_dlq_failure_raises_so_the_receiver_can_decide(
 
 
 class _CountingConnection:
-    """A DuckDB connection that counts the statements it is asked to run."""
+    """A DuckDB connection that counts and records the statements it is asked to run."""
 
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
         self._conn = conn
         self.statements = 0
+        self.sql: list[str] = []
 
     def execute(self, *args: Any, **kwargs: Any) -> Any:
         self.statements += 1
+        if args and isinstance(args[0], str):
+            self.sql.append(args[0])
         return self._conn.execute(*args, **kwargs)
 
     def executemany(self, *args: Any, **kwargs: Any) -> Any:
         self.statements += 1
+        if args and isinstance(args[0], str):
+            self.sql.append(args[0])
         return self._conn.executemany(*args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
@@ -443,6 +448,26 @@ async def test_a_span_batch_costs_a_bounded_number_of_statements(
     assert (inserted, deduped) == (1000, 0)
     # One statement per chunk, not two per row.
     assert counter.statements <= 4, counter.statements
+
+
+async def test_a_replayed_span_batch_is_a_lookup_not_a_table_scan(
+    store: DuckdbHotStore,
+) -> None:
+    """Dedup must not use ``ON CONFLICT``, which DuckDB scans the whole table for.
+
+    On duckdb 2.0.1 an untargeted ``ON CONFLICT DO NOTHING`` is planned as a
+    Blockwise Nested Loop anti-join against a full sequential scan of
+    ``spans_substrate`` for every input row. At 9.4M rows a replayed 500-row
+    batch held the store lock for minutes. The primary key's ART index is
+    used by a point lookup, so the dedup is resolved with one ``IN`` query
+    per chunk and the write is a plain INSERT.
+    """
+    rows = [_span(f"r{i}", trace_id=f"t{i}") for i in range(1000)]
+    await store.insert_spans_substrate(rows)
+    counter = _CountingConnection(store.conn)
+    assert store._insert_spans_substrate_sync(counter, rows) == (0, 1000)
+    assert counter.statements <= 4, counter.statements
+    assert all("ON CONFLICT" not in sql.upper() for sql in counter.sql)
 
 
 async def test_the_batched_insert_reports_the_same_counts_as_a_probe_would(

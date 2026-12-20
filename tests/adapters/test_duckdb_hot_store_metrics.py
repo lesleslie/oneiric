@@ -390,6 +390,45 @@ async def test_a_batch_larger_than_the_chunk_size_is_split_correctly(
     assert _count(store) == total
 
 
+async def test_a_metrics_replay_is_a_lookup_not_a_table_scan(
+    store: DuckdbHotStore,
+) -> None:
+    """Dedup must not use ``ON CONFLICT``, which DuckDB scans the whole table for.
+
+    Same trigger as the spans path: an untargeted ``ON CONFLICT`` on duckdb
+    2.0.1 plans a full sequential scan of the substrate per input row, which
+    is cheap while ``metrics_substrate`` is empty and grows with every row
+    it holds. The ``ts`` index answers the pre-lookup for the whole chunk.
+    """
+    from oneiric.adapters.vector.duckdb_hot_store import METRICS_SUBSTRATE_INSERT_CHUNK
+
+    class _RecordingConnection:
+        def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
+            self._conn = conn
+            self.sql: list[str] = []
+
+        def execute(self, *args: Any, **kwargs: Any) -> Any:
+            if args and isinstance(args[0], str):
+                self.sql.append(args[0])
+            return self._conn.execute(*args, **kwargs)
+
+        def executemany(self, *args: Any, **kwargs: Any) -> Any:
+            if args and isinstance(args[0], str):
+                self.sql.append(args[0])
+            return self._conn.executemany(*args, **kwargs)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._conn, name)
+
+    total = METRICS_SUBSTRATE_INSERT_CHUNK + 1
+    rows = [_point(ts=i) for i in range(total)]
+    await store.insert_metrics_substrate(rows)
+    recording = _RecordingConnection(store.conn)
+    assert store._insert_metrics_substrate_sync(recording, rows) == (0, total)
+    assert len(recording.sql) <= 4, len(recording.sql)
+    assert all("ON CONFLICT" not in sql.upper() for sql in recording.sql)
+
+
 # ── observability ─────────────────────────────────────────────────────────
 
 
