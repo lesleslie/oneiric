@@ -172,7 +172,7 @@ Installation:
     except ImportError as exc:
         print(f"\n✗ Error: {exc}", file=sys.stderr)
         sys.exit(1)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — cli_top_level: report upload failure and exit non-zero
         print(f"\n✗ Upload failed: {exc}", file=sys.stderr)
         sys.exit(1)
 

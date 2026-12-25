@@ -12,7 +12,9 @@ def run_skylos_on_directory(directory, exclude_folders):
         cmd.extend(["--exclude-folder", folder])
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=60, check=False
+        )
         if result.returncode != 0:
             print(f"Error running skylos on {directory}: {result.stderr}")
             return False
@@ -20,7 +22,7 @@ def run_skylos_on_directory(directory, exclude_folders):
     except subprocess.TimeoutExpired:
         print(f"Timeout running skylos on {directory}")
         return False
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         print(f"Exception running skylos on {directory}: {e}")
         return False
 

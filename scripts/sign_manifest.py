@@ -36,7 +36,7 @@ def load_private_key(key_path: Path) -> Ed25519PrivateKey:
 
         return private_key
 
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — cli_top_level: convert any key-loading failure to ValueError for the signing CLI
         raise ValueError(f"Failed to load private key: {exc}")
 
 
@@ -152,7 +152,7 @@ Key Format:
 
     try:
         sign_manifest(args.manifest, args.private_key, args.output)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — cli_top_level: report signing failure and exit non-zero
         print(f"\n✗ Error: {exc}", file=sys.stderr)
         sys.exit(1)
 

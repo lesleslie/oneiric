@@ -82,7 +82,7 @@ def verify_manifest_signature(
         except InvalidSignature:
             errors.append(f"key_{i}: signature mismatch")
             continue
-        except Exception as exc:  # noqa: BLE001 — collect all key-validation errors for the caller
+        except Exception as exc:  # noqa: BLE001 — health_probe: record per-key verification failure and try remaining keys
             errors.append(f"key_{i}: {type(exc).__name__}: {exc}")
             continue
 

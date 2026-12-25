@@ -112,7 +112,7 @@ def generate_manifest(
                 entry = adapter_to_manifest_entry(adapter_meta, version)
                 entries.append(entry)
                 print(f"  ✓ adapter/{entry.key} ({entry.provider})")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — cli_top_level: report malformed adapter metadata and keep scanning
                 print(
                     f"  ✗ adapter/{adapter_meta.category} ({adapter_meta.provider}): {exc}"
                 )
@@ -124,7 +124,7 @@ def generate_manifest(
                 entry = action_to_manifest_entry(action_meta, version)
                 entries.append(entry)
                 print(f"  ✓ action/{entry.key} ({entry.provider})")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 — cli_top_level: report malformed action metadata and keep scanning
                 print(
                     f"  ✗ action/{action_meta.action_type} ({action_meta.provider}): {exc}"
                 )
@@ -218,7 +218,7 @@ Examples:
             include_actions=not args.no_actions,
             pretty=not args.compact,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 — cli_top_level: report manifest generation failure and exit non-zero
         print(f"\n✗ Error: {exc}", file=sys.stderr)
         sys.exit(1)
 

@@ -86,7 +86,7 @@ async def main() -> None:
         handle = await bridge.use("cache", provider="memory")
         print(f"   Activated: {handle.provider}")
         print()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — cli_top_level: example script prints any activation error and continues
         print(f"   Note: {e}")
         print()
 

@@ -90,7 +90,7 @@ class SessionEventEmitter:
             await session.call_tool("health_check", {})
             self.available = True
             return True
-        except Exception as e:  # noqa: BLE001 — MCP probe must degrade to unavailable, never raise
+        except Exception as e:  # noqa: BLE001 — health_probe: any MCP probe failure marks service unavailable and opens circuit
             logger.debug(f"Session-Buddy MCP unavailable: {e}")
             self._handle_failure()
             return False
@@ -167,7 +167,7 @@ class SessionEventEmitter:
                 logger.error(f"Unexpected result type: {type(result)}")
                 return None
 
-        except Exception as e:  # noqa: BLE001 — observability emit must not break session start
+        except Exception as e:  # noqa: BLE001 — background_task: session tracking must never break the shell
             logger.error(f"Failed to emit session start event: {e}")
             return None
 
@@ -210,7 +210,7 @@ class SessionEventEmitter:
             logger.info(f"Session ended: {session_id}")
             return True
 
-        except Exception as e:  # noqa: BLE001 — observability emit must not break session end
+        except Exception as e:  # noqa: BLE001 — background_task: session tracking must never break the shell
             logger.error(f"Failed to emit session end event: {e}")
             return False
 

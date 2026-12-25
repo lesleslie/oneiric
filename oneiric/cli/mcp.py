@@ -209,7 +209,7 @@ def _build_processor_from_settings(
             lifecycle,
             settings.workflows,
         )
-    except Exception as exc:  # noqa: BLE001 - bridge constructor may validate
+    except Exception as exc:  # noqa: BLE001 — cli_top_level: bridge init failure degrades to stub processor
         logger.warning(
             "oneiric-mcp-processor-bridge-init-failed-using-stub",
             error=str(exc),

@@ -293,9 +293,11 @@ class OneiricManifestSource(PydanticBaseSettingsSource):
             return {}
         try:
             import yaml
-
+        except ImportError:
+            return {}
+        try:
             payload = yaml.safe_load(manifest_path.read_text())
-        except Exception:  # noqa: BLE001
+        except OSError, UnicodeDecodeError, yaml.YAMLError:
             return {}
         if not isinstance(payload, dict):
             return {}

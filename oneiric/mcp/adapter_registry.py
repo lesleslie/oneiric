@@ -521,7 +521,7 @@ class OneiricAdapterRegistry:
                     }
                     self._save()
                     return healthy_payload
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001 — health_probe: any factory import failure records adapter unhealthy
                     rec.health_status = "unhealthy"
                     unhealthy_payload: dict[str, Any] = {
                         "healthy": False,
