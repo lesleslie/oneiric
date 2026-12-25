@@ -2770,7 +2770,7 @@ wheels = [
 
 [[package]]
 name = "mcp-common"
-version = "0.37.4"
+version = "0.38.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -2790,9 +2790,9 @@ dependencies = [
     { name = "typer" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/64/c3/363b4561c8590cc00938aea90fbc3231328f6c3f5377004a581cf16c9359/mcp_common-0.37.4.tar.gz", hash = "sha256:6c6b4f6286a5aa565d8cf1e1511bce9850f042f4199e8003eec39f84c9c16439", size = 835967, upload-time = "2026-12-19T23:06:19.621Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4b/af/4a5aad1e9c3566d2df1850efca6a2019798e0a082e8230a158b4ea079b7e/mcp_common-0.38.0.tar.gz", hash = "sha256:4ea4cca209f72770941e56d1675313c9bac6f765482bacb801f12e06326b08d9", size = 846155, upload-time = "2026-12-25T10:22:43.273Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/38/19/662ada6bd51d750a07e276bf2abb625de4fd7c0231c3d827a129b9a40ac4/mcp_common-0.37.4-py3-none-any.whl", hash = "sha256:7ec7223f7b61594b7abb1942af2f59778d00403dbcd41ec1881f83b756dd7aac", size = 461942, upload-time = "2026-12-19T23:06:18.288Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/9f/ff88155cc9717bafce92f28e1736e70f64f8b9c24a5a0136add39c76554a/mcp_common-0.38.0-py3-none-any.whl", hash = "sha256:eba07160caf74f62a2505253ebdf9ffb47f400ee90e8839b2fdf2ac26e9eab94", size = 476203, upload-time = "2026-12-25T10:22:41.706Z" },
 ]
 
 [[package]]
@@ -3582,7 +3582,7 @@ requires-dist = [
     { name = "google-cloud-secret-manager", specifier = ">=2.29.0" },
     { name = "google-cloud-storage", specifier = ">=3.12.0" },
     { name = "ipython", specifier = ">=9.15.0" },
-    { name = "mcp-common", specifier = ">=0.36.0" },
+    { name = "mcp-common", specifier = ">=0.38.0" },
     { name = "msgspec", specifier = ">=0.21.1" },
     { name = "networkx", specifier = ">=3.6.1" },
     { name = "numpy", specifier = ">=2.5.0" },
