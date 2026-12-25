@@ -39,7 +39,7 @@ README_BANNER_PATTERN: str = r"current\s+v?(\d+\.\d+\.\d+(?:[.\-+]\w+)*)"
 CLI_REFERENCE_HEADER_PATTERN: str = (
     r"\*\*Version:\*\*\s+v?(\d+\.\d+\.\d+(?:[.\-+]\w+)*)"
 )
-CLAUDE_STATUS_PATTERN: str = (
+AGENTS_STATUS_PATTERN: str = (
     r"\*\*Status:\*\*\s+Production\s+Ready\s+\(v?(\d+\.\d+\.\d+(?:[.\-+]\w+)*)\)"
 )
 
@@ -48,7 +48,7 @@ CLAUDE_STATUS_PATTERN: str = (
 # changelog entry buried in the file.
 README_BANNER_SEARCH_LINES: int = 30
 CLI_REFERENCE_SEARCH_LINES: int = 30
-CLAUDE_STATUS_SEARCH_LINES: int = 30
+AGENTS_STATUS_SEARCH_LINES: int = 30
 
 _SEMVER_RE = re.compile(r"(\d+\.\d+\.\d+(?:[.\-+]\w+)*)")
 
@@ -134,7 +134,7 @@ class TestVersionConsistency:
         """AGENTS.md "Status: Production Ready (X.Y.Z)" must equal pyproject."""
         expected = _read_pyproject_version(PYPROJECT_PATH)
         actual = _scan_head(
-            AGENTS_MD_PATH, CLAUDE_STATUS_PATTERN, CLAUDE_STATUS_SEARCH_LINES
+            AGENTS_MD_PATH, AGENTS_STATUS_PATTERN, AGENTS_STATUS_SEARCH_LINES
         )
         assert actual == expected, (
             f"AGENTS.md Status line says {actual!r} but pyproject says "
