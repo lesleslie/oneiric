@@ -4,7 +4,7 @@ import logging
 import threading
 from typing import Any
 
-from IPython.terminal.embed import InteractiveShellEmbed  # noqa: T100
+from IPython.terminal.embed import InteractiveShellEmbed
 from IPython.terminal.ipapp import load_default_config
 
 from .config import ShellConfig
@@ -47,7 +47,7 @@ class AdminShell:
         ipython_config = load_default_config()
         ipython_config.TerminalInteractiveShell.colors = "Linux"
 
-        self.shell = InteractiveShellEmbed(  # noqa: T100
+        self.shell = InteractiveShellEmbed(
             config=ipython_config,
             banner1=self._get_banner(),
             user_ns=self.namespace,
