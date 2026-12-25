@@ -24,7 +24,7 @@ Round-1 cascade-fix notes:
   fix); other exceptions propagate so we don't hide real errors.
 - ``doctor``/``health`` split: ``NotImplementedError`` → ``ExitCode.UNAVAILABLE``
   vs ``Exception`` → ``ExitCode.ERROR`` (round-2 F-γ fix), with
-  ``logger.exception`` per project CLAUDE.md.
+  ``logger.exception`` per project AGENTS.md.
 - ``_resolve_json_output(ctx)`` helper (round-2 F-δ fix) replaces the
   duplicated ``(ctx.obj or {}).get("json_output", False)`` pattern.
 """

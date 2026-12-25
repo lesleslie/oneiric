@@ -36,7 +36,7 @@ def _make_repo(root: Path, version: str = "1.2.3") -> Path:
     (root / "pyproject.toml").write_text(
         f'[project]\nname = "demo"\nversion = "{version}"\n',
     )
-    (root / "CLAUDE.md").write_text("**Status:** Production Ready (0.0.1)\n")
+    (root / "AGENTS.md").write_text("**Status:** Production Ready (0.0.1)\n")
     (root / "docs").mkdir(exist_ok=True)
     (root / "docs" / "CLI_REFERENCE.md").write_text("**Version:** 0.0.1\n")
     return root
@@ -62,7 +62,7 @@ class TestStampVersionContract:
         result = _run(root)
 
         assert result.returncode == 0
-        assert "(1.2.3)" in (root / "CLAUDE.md").read_text()
+        assert "(1.2.3)" in (root / "AGENTS.md").read_text()
         assert "**Version:** 1.2.3" in (root / "docs" / "CLI_REFERENCE.md").read_text()
 
     def test_plain_run_does_not_stage(self, tmp_path: Path) -> None:
@@ -103,7 +103,7 @@ class TestStampVersionContract:
             capture_output=True,
             text=True,
         )
-        assert "CLAUDE.md" in staged.stdout
+        assert "AGENTS.md" in staged.stdout
         assert "docs/CLI_REFERENCE.md" in staged.stdout
 
     def test_check_reports_drift_without_writing(self, tmp_path: Path) -> None:
@@ -113,7 +113,7 @@ class TestStampVersionContract:
         result = _run(root, "--check")
 
         assert result.returncode == 1
-        assert "(0.0.1)" in (root / "CLAUDE.md").read_text()
+        assert "(0.0.1)" in (root / "AGENTS.md").read_text()
 
     def test_check_passes_when_in_sync(self, tmp_path: Path) -> None:
         """``--check`` exits 0 once the claims match."""
@@ -127,12 +127,12 @@ class TestStampVersionContract:
     def test_missing_claim_is_an_error(self, tmp_path: Path) -> None:
         """A surface with no recognisable claim exits 2, not 0."""
         root = _make_repo(tmp_path)
-        (root / "CLAUDE.md").write_text("no version here\n")
+        (root / "AGENTS.md").write_text("no version here\n")
 
         result = _run(root)
 
         assert result.returncode == 2
-        assert "CLAUDE.md" in result.stderr
+        assert "AGENTS.md" in result.stderr
 
     def test_works_outside_a_git_checkout(self, tmp_path: Path) -> None:
         """The stamper does not need git unless it is asked to stage."""
@@ -141,7 +141,7 @@ class TestStampVersionContract:
         result = _run(root)
 
         assert result.returncode == 0
-        assert "1.2.3" in (root / "CLAUDE.md").read_text()
+        assert "1.2.3" in (root / "AGENTS.md").read_text()
 
     def test_a_failed_write_leaves_every_claim_untouched(self, tmp_path: Path) -> None:
         """The stamp is atomic: a failure partway through changes nothing.
@@ -161,5 +161,5 @@ class TestStampVersionContract:
             cli_reference.chmod(0o644)
 
         assert result.returncode == 2
-        assert "(0.0.1)" in (root / "CLAUDE.md").read_text()
+        assert "(0.0.1)" in (root / "AGENTS.md").read_text()
         assert "**Version:** 0.0.1" in cli_reference.read_text()

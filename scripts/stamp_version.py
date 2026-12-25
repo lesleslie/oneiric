@@ -9,7 +9,7 @@ branch the next release starts from, and the drift stays invisible until
 someone reads the failing test.
 
 That is not hypothetical. The 0.39.0 bump wrote ``pyproject.toml`` and left
-``CLAUDE.md`` and ``docs/CLI_REFERENCE.md`` reading 0.38.0; the same gap left
+``AGENTS.md`` and ``docs/CLI_REFERENCE.md`` reading 0.38.0; the same gap left
 main red after the 0.38.0 release too. The guard caught both — which is the
 guard doing its job — but nothing in the release path re-stamped the claims.
 
@@ -62,7 +62,7 @@ _VERSION_KEY = re.compile(r"""^\s*version\s*=\s*["']([^"']+)["']""", re.MULTILIN
 
 SURFACES: tuple[tuple[str, str], ...] = (
     (
-        "CLAUDE.md",
+        "AGENTS.md",
         r"(\*\*Status:\*\* Production Ready \()(?P<version>\d+\.\d+\.\d+)(\))",
     ),
     (

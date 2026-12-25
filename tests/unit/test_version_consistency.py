@@ -1,7 +1,7 @@
 """Version-string consistency guard for Oneiric.
 
 Single-file pytest module that asserts every documented version stamp
-(CLI_REFERENCE header, CLAUDE.md status line) agrees with the canonical
+(CLI_REFERENCE header, AGENTS.md status line) agrees with the canonical
 version declared in ``pyproject.toml``, and that README carries no version
 stamp at all. Modeled on the Bodai ci-version-guard-template and on
 ``tests/unit/test_task_router.py::TestYAMLRoutingSync`` in mahavishnu.
@@ -13,12 +13,13 @@ Adoption notes (oneiric-specific)
 - Oneiric is a library, not an MCP server. The MCP ``/health`` guard is also
   absent.
 - Two docs surfaces are pinned to MATCH pyproject: docs/CLI_REFERENCE.md
-  and CLAUDE.md. Each is a one-line assertion; mismatch messages name the
+  and AGENTS.md. Each is a one-line assertion; mismatch messages name the
   file + line so the next bump author can fix without re-running the audit.
 - README is pinned to carry NO version stamp. The ``**current vX.Y.Z**``
   hero banner was removed in da9606b — versions live in CHANGELOG entries,
   not in hero text, because a hero stamp drifts silently.
 """
+
 from __future__ import annotations
 
 import re
@@ -31,11 +32,13 @@ import pytest
 PYPROJECT_PATH: Path = Path("pyproject.toml")
 README_PATH: Path = Path("README.md")
 CLI_REFERENCE_PATH: Path = Path("docs/CLI_REFERENCE.md")
-CLAUDE_MD_PATH: Path = Path("CLAUDE.md")
+AGENTS_MD_PATH: Path = Path("AGENTS.md")
 
 # Patterns use one capture group for the semver.
 README_BANNER_PATTERN: str = r"current\s+v?(\d+\.\d+\.\d+(?:[.\-+]\w+)*)"
-CLI_REFERENCE_HEADER_PATTERN: str = r"\*\*Version:\*\*\s+v?(\d+\.\d+\.\d+(?:[.\-+]\w+)*)"
+CLI_REFERENCE_HEADER_PATTERN: str = (
+    r"\*\*Version:\*\*\s+v?(\d+\.\d+\.\d+(?:[.\-+]\w+)*)"
+)
 CLAUDE_STATUS_PATTERN: str = (
     r"\*\*Status:\*\*\s+Production\s+Ready\s+\(v?(\d+\.\d+\.\d+(?:[.\-+]\w+)*)\)"
 )
@@ -127,16 +130,16 @@ class TestVersionConsistency:
             f"of {CLI_REFERENCE_PATH}."
         )
 
-    def test_claude_status_matches(self) -> None:
-        """CLAUDE.md "Status: Production Ready (X.Y.Z)" must equal pyproject."""
+    def test_agents_status_matches(self) -> None:
+        """AGENTS.md "Status: Production Ready (X.Y.Z)" must equal pyproject."""
         expected = _read_pyproject_version(PYPROJECT_PATH)
         actual = _scan_head(
-            CLAUDE_MD_PATH, CLAUDE_STATUS_PATTERN, CLAUDE_STATUS_SEARCH_LINES
+            AGENTS_MD_PATH, CLAUDE_STATUS_PATTERN, CLAUDE_STATUS_SEARCH_LINES
         )
         assert actual == expected, (
-            f"CLAUDE.md Status line says {actual!r} but pyproject says "
+            f"AGENTS.md Status line says {actual!r} but pyproject says "
             f"{expected!r}.\nUpdate the **Status:** line near the top of "
-            f"{CLAUDE_MD_PATH}."
+            f"{AGENTS_MD_PATH}."
         )
 
     def test_python_version_matches(self) -> None:
@@ -158,9 +161,7 @@ class TestVersionConsistency:
         # so we anchor on the alt text through its closing bracket.
         with README_PATH.open(encoding="utf-8") as f:
             head = "".join(line for _, line in zip(range(20), f))
-        badge_match = re.search(
-            r"\[!\[Python:\s*(\d+\.\d+)\+?\]", head
-        )
+        badge_match = re.search(r"\[!\[Python:\s*(\d+\.\d+)\+?\]", head)
         if badge_match is None:
             pytest.skip("README Python badge pattern not found")
         badge_version = badge_match.group(1)

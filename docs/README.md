@@ -433,7 +433,7 @@ ______________________________________________________________________
 1. This README.md (Quick Navigation, Key Documents sections)
 2. /Users/les/Projects/oneiric/README.md (main project README)
 3. /Users/les/Projects/oneiric/oneiric/README.md (package map and extension points)
-4. /Users/les/Projects/oneiric/CLAUDE.md (project instructions)
+4. /Users/les/Projects/oneiric/AGENTS.md (project instructions)
 
 ______________________________________________________________________
 

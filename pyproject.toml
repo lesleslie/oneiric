@@ -18,7 +18,9 @@ dependencies = [
     # that belongs to someone else.
     # 0.38.0 is the floor for mcp_common.skills_signer; oneiric/skills_signer
     # is a thin re-export layer over it.
-    "mcp-common>=0.38.0",
+    # 0.39.0 is the floor for mcp_common.instruction_drift; oneiric's shared
+    # instruction-drift audit (scripts/audit_instruction_drift.py) delegates to it.
+    "mcp-common>=0.39.0",
     "pydantic>=2.12.5",
     # 2026-10-11: direct pin (was transitive via mcp-common). The substrate
     # now uses pydantic-settings natively (``oneiric.core.config`` extends
@@ -277,7 +279,7 @@ max-complexity = 15
 
 [tool.ruff.lint.per-file-ignores]
 # B008 in oneiric/cli/**.py — Typer idiom: `typer.Option(...)` in default args.
-# Documented project convention (see mahavishnu CLAUDE.md).
+# Documented project convention (see mahavishnu AGENTS.md).
 "oneiric/cli/**.py" = ["B008"]
 # Adapter code (DB, LLM, observability, vector DB, monitoring, etc.)
 # intentionally catches broad Exception in health-check and SDK-call

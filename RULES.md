@@ -365,7 +365,7 @@ Following our **Clean Code Philosophy** where every line of code is a liability:
 
 - **Quality Standards Maintenance**
 
-  - AI assistants should update CLAUDE.md and RULES.md weekly or after pre-commit failures
+  - AI assistants should update AGENTS.md and RULES.md weekly or after pre-commit failures
   - Learn from new Refurb rules (FURB codes), Pyright errors (reportXxx), and Complexipy thresholds
   - Add newly discovered error patterns to documentation with code examples
   - Test all documentation updates by running `python -m oneiric --comprehensive`
@@ -375,6 +375,6 @@ Following our **Clean Code Philosophy** where every line of code is a liability:
 
   - When encountering new pre-commit failures, extract the error pattern and add to standards
   - Format new patterns with "Bad" and "Good" code examples
-  - Update the "AI Code Generation Best Practices" checklist in CLAUDE.md
-  - Ensure RULES.md stays synchronized with CLAUDE.md standards
+  - Update the "AI Code Generation Best Practices" checklist in AGENTS.md
+  - Ensure RULES.md stays synchronized with AGENTS.md standards
   - Monitor tool version updates and incorporate new rules as they emerge

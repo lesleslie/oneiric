@@ -18,7 +18,7 @@
 # Explicit provider selections, keyed by adapter category.
 #
 # `selections` is the tier-1 "explicit override" in the resolver's 4-tier
-# precedence (CLAUDE.md, "Resolution Precedence"). Candidates are scored by
+# precedence (AGENTS.md, "Resolution Precedence"). Candidates are scored by
 #
 #     (override_score, capability_score, priority, stack_level, registration_sequence)
 #

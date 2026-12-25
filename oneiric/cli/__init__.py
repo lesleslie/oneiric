@@ -50,7 +50,7 @@ from oneiric.core.logging import configure_logging, get_logger
 from oneiric.core.resolution import Candidate, Resolver
 from oneiric.domains import EventBridge, ServiceBridge, TaskBridge, WorkflowBridge
 from oneiric.mcp.scheduler import (
-    WorkflowTaskProcessor,  # re-exported for oneiric.cli.test_cli_coverage patches
+    WorkflowTaskProcessor,  # noqa: F401  # re-exported for oneiric.cli.test_cli_coverage patches
 )
 from oneiric.remote import load_remote_telemetry, remote_sync_loop, sync_remote_manifest
 from oneiric.remote.models import (

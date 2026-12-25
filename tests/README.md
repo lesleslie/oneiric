@@ -258,4 +258,4 @@ open htmlcov/index.html
 - **Crackerjack Config:** `pyproject.toml` ([tool.crackerjack])
 - **Makefile Targets:** `Makefile` (test-\* targets)
 - **Analysis Script:** `scripts/analyze_test_timings.py`
-- **Documentation:** `CLAUDE.md` (Testing section)
+- **Documentation:** `AGENTS.md` (Testing section)
