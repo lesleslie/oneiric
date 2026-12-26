@@ -1,4 +1,4 @@
-"""Oneiric admin shell adapter.
+"""Oneiric admin shell component.
 
 This module provides Oneiric-specific admin shell functionality extending
 the base AdminShell with Oneiric-specific features:
@@ -40,7 +40,7 @@ class OneiricShell(AdminShell):
     - Session tracking via Session-Buddy MCP
 
     Example:
-        >>> from oneiric.shell.adapter import OneiricShell
+        >>> from oneiric.shell.component import OneiricShell
         >>> from oneiric.core.config import load_settings
         >>> config = load_settings()
         >>> shell = OneiricShell(config)

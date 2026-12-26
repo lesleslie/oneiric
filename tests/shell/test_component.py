@@ -1,4 +1,4 @@
-"""Tests for OneiricShell adapter."""
+"""Tests for OneiricShell component."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from oneiric.core.config import OneiricSettings
-from oneiric.shell.adapter import OneiricShell
+from oneiric.shell.component import OneiricShell
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def settings():
 
 @pytest.fixture
 def shell(settings):
-    with patch("oneiric.shell.adapter.SessionEventEmitter", MagicMock()):
+    with patch("oneiric.shell.component.SessionEventEmitter", MagicMock()):
         yield OneiricShell(settings)
 
 
