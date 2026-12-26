@@ -1,4 +1,6 @@
 import json
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 import pytest
@@ -6,6 +8,7 @@ import pytest
 from oneiric.adapters.vector.pgvector import PgvectorAdapter, PgvectorSettings
 from oneiric.adapters.vector.vector_types import VectorDocument
 from oneiric.core.lifecycle import LifecycleError
+from oneiric.core.substrate_settings import SubstrateSettings
 
 
 class FakeConnection:
@@ -14,12 +17,19 @@ class FakeConnection:
         self.fetch_calls: list[tuple[str, tuple[object, ...]]] = []
         self.fetchrow_calls: list[tuple[str, tuple[object, ...]]] = []
         self.fetchval_calls: list[tuple[str, tuple[object, ...]]] = []
+        self.ann_indexes: list[dict[str, object]] = []
+        self.transaction_entries = 0
+        self.event_log: list[tuple[str, str]] = []
 
     async def execute(self, sql: str, *params: object) -> None:
         self.executed.append((sql, params))
+        self.event_log.append(("execute", sql))
 
     async def fetch(self, sql: str, *params: object) -> list[dict[str, object]]:
         self.fetch_calls.append((sql, params))
+        self.event_log.append(("fetch", sql))
+        if "pg_index" in sql:
+            return list(self.ann_indexes)
         return [
             {
                 "id": "doc-1",
@@ -35,7 +45,17 @@ class FakeConnection:
 
     async def fetchval(self, sql: str, *params: object) -> object:
         self.fetchval_calls.append((sql, params))
+        self.event_log.append(("fetchval", sql))
         return 12
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[None]:
+        self.transaction_entries += 1
+        self.event_log.append(("tx", "begin"))
+        try:
+            yield
+        finally:
+            self.event_log.append(("tx", "commit"))
 
 
 class FakePool:
@@ -289,12 +309,8 @@ async def test_create_collection_index_uses_plain_equals_for_lists(
     builds on Postgres 17+ (and remains valid on earlier releases).
     """
     adapter, conn = pool_adapter
-    await adapter.create_collection(
-        "things", dimension=128, distance_metric="cosine"
-    )
-    index_sql = next(
-        sql for sql, _ in conn.executed if "CREATE INDEX" in sql
-    )
+    await adapter.create_collection("things", dimension=128, distance_metric="cosine")
+    index_sql = next(sql for sql, _ in conn.executed if "CREATE INDEX" in sql)
     assert "WITH (lists = 100)" in index_sql
     assert ":=" not in index_sql
 
@@ -377,10 +393,14 @@ async def test_create_client_default_factory(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_connection_kwargs_dsn() -> None:
     """_connection_kwargs returns {dsn: ...} when dsn is set (line 332)."""
-    settings = PgvectorSettings(dsn="postgresql://user:pass@host/db")  # betterleaks:allow -- synthetic test input
+    settings = PgvectorSettings(
+        dsn="postgresql://user:pass@host/db"
+    )  # betterleaks:allow -- synthetic test input
     adapter = PgvectorAdapter(settings)
     kwargs = adapter._connection_kwargs()
-    assert kwargs == {"dsn": "postgresql://user:pass@host/db"}  # betterleaks:allow -- synthetic test input
+    assert kwargs == {
+        "dsn": "postgresql://user:pass@host/db"
+    }  # betterleaks:allow -- synthetic test input
 
 
 def test_distance_operator_euclidean() -> None:
@@ -590,3 +610,312 @@ def test_decode_metadata_handles_none() -> None:
 def test_decode_metadata_loads_json_string() -> None:
     """_decode_metadata json.loads() a JSON string (asyncpg default)."""
     assert PgvectorAdapter._decode_metadata('{"k": "v"}') == {"k": "v"}
+
+
+# ---------------------------------------------------------------------------
+# Tests — HNSW / halfvec / ANN index reconciliation
+# ---------------------------------------------------------------------------
+
+
+class RecordingLogger:
+    """Capture structured logger events without depending on structlog config."""
+
+    def __init__(self) -> None:
+        self.warnings: list[tuple[str, dict[str, object]]] = []
+        self.infos: list[tuple[str, dict[str, object]]] = []
+
+    def warning(self, event: str, **kwargs: object) -> None:
+        self.warnings.append((event, kwargs))
+
+    def info(self, event: str, **kwargs: object) -> None:
+        self.infos.append((event, kwargs))
+
+    def debug(self, event: str, **kwargs: object) -> None:
+        return None
+
+
+def _adapter_with_conn(
+    settings: PgvectorSettings,
+) -> tuple[PgvectorAdapter, FakeConnection]:
+    conn = FakeConnection()
+    pool = FakePool(conn)
+
+    async def _pool_factory(**_kwargs: object) -> FakePool:
+        return pool
+
+    return PgvectorAdapter(settings, pool_factory=_pool_factory), conn
+
+
+def test_pgvector_metadata_advertises_hnsw_and_halfvec() -> None:
+    """Capability-gated resolution can select pgvector for hnsw / halfvec."""
+    assert {"hnsw", "halfvec"} <= set(PgvectorAdapter.metadata.capabilities)
+
+
+def test_settings_from_substrate_reads_warm_hnsw_knobs() -> None:
+    """The substrate's warm__hnsw_* knobs resolve into PgvectorSettings."""
+    substrate = SubstrateSettings(
+        warm__hnsw_m=24,
+        warm__hnsw_ef_construction=300,
+        warm__hnsw_ef_search=96,
+        warm__distance_metric="l2",
+    )
+
+    settings = PgvectorSettings.from_substrate(
+        substrate, index_type="hnsw", vector_type="halfvec"
+    )
+
+    assert settings.index_type == "hnsw"
+    assert settings.vector_type == "halfvec"
+    assert settings.hnsw_m == 24
+    assert settings.hnsw_ef_construction == 300
+    assert settings.hnsw_ef_search == 96
+    assert settings.default_distance_metric == "euclidean"
+    # IVFFlat stays the default when the caller does not opt into HNSW.
+    assert PgvectorSettings.from_substrate(substrate).index_type == "ivfflat"
+    assert (
+        PgvectorSettings.from_substrate(
+            SubstrateSettings(warm__distance_metric="ip")
+        ).default_distance_metric
+        == "dot_product"
+    )
+
+
+def test_ann_index_name_derives_from_method_and_parameters() -> None:
+    """Index names change with method, storage type and build parameters."""
+    ivf = PgvectorAdapter(PgvectorSettings(ensure_extension=False))
+    hnsw = PgvectorAdapter(PgvectorSettings(ensure_extension=False, index_type="hnsw"))
+    hnsw_m = PgvectorAdapter(
+        PgvectorSettings(ensure_extension=False, index_type="hnsw", hnsw_m=32)
+    )
+    hnsw_halfvec = PgvectorAdapter(
+        PgvectorSettings(
+            ensure_extension=False, index_type="hnsw", vector_type="halfvec"
+        )
+    )
+
+    names = {
+        ivf._ann_index_name(
+            "vec_items", "ivfflat", "vector_cosine_ops", {"lists": 100}
+        ),
+        hnsw._ann_index_name(
+            "vec_items", "hnsw", "vector_cosine_ops", {"m": 16, "ef_construction": 200}
+        ),
+        hnsw_m._ann_index_name(
+            "vec_items", "hnsw", "vector_cosine_ops", {"m": 32, "ef_construction": 200}
+        ),
+        hnsw_halfvec._ann_index_name(
+            "vec_items", "hnsw", "halfvec_cosine_ops", {"m": 16, "ef_construction": 200}
+        ),
+    }
+    assert len(names) == 4
+
+    long_a = ivf._ann_index_name(
+        "x" * 100, "ivfflat", "vector_cosine_ops", {"lists": 100}
+    )
+    long_b = ivf._ann_index_name(
+        "y" * 100, "ivfflat", "vector_cosine_ops", {"lists": 100}
+    )
+    assert len(long_a) <= 63
+    assert len(long_b) <= 63
+    assert long_a != long_b
+
+
+@pytest.mark.asyncio
+async def test_create_collection_hnsw_index_uses_configured_params() -> None:
+    """HNSW index DDL uses the configured m / ef_construction."""
+    adapter, conn = _adapter_with_conn(
+        PgvectorSettings(
+            ensure_extension=False,
+            index_type="hnsw",
+            hnsw_m=24,
+            hnsw_ef_construction=300,
+        )
+    )
+
+    await adapter.create_collection("things", dimension=1024, distance_metric="cosine")
+
+    sqls = [sql for sql, _ in conn.executed]
+    assert any(
+        "USING hnsw (embedding vector_cosine_ops)" in sql
+        and "WITH (m = 24, ef_construction = 300)" in sql
+        for sql in sqls
+    )
+    assert not any("ivfflat" in sql for sql in sqls)
+
+
+@pytest.mark.asyncio
+async def test_create_collection_default_keeps_ivfflat_vector_storage() -> None:
+    """Default settings remain vector + IVFFlat for legacy compatibility."""
+    adapter, conn = _adapter_with_conn(PgvectorSettings(ensure_extension=False))
+
+    await adapter.create_collection("things", dimension=128)
+
+    table_sql = next(sql for sql, _ in conn.executed if "CREATE TABLE" in sql)
+    index_sql = next(sql for sql, _ in conn.executed if "CREATE INDEX" in sql)
+    assert "embedding vector(128)" in table_sql
+    assert "USING ivfflat (embedding vector_cosine_ops)" in index_sql
+    assert "WITH (lists = 100)" in index_sql
+
+
+@pytest.mark.asyncio
+async def test_halfvec_storage_index_and_query_casts() -> None:
+    """halfvec settings switch column type, opclass and bind casts together."""
+    adapter, conn = _adapter_with_conn(
+        PgvectorSettings(
+            ensure_extension=False,
+            index_type="hnsw",
+            vector_type="halfvec",
+            default_distance_metric="euclidean",
+        )
+    )
+
+    await adapter.create_collection(
+        "things", dimension=1024, distance_metric="euclidean"
+    )
+    table_sql = next(sql for sql, _ in conn.executed if "CREATE TABLE" in sql)
+    index_sql = next(sql for sql, _ in conn.executed if "CREATE INDEX" in sql)
+    assert "embedding halfvec(1024)" in table_sql
+    assert "USING hnsw (embedding halfvec_l2_ops)" in index_sql
+
+    await adapter.upsert(
+        "things", [VectorDocument(id="d1", vector=[0.1, 0.2], metadata={})]
+    )
+    assert "$2::halfvec" in conn.fetchrow_calls[-1][0]
+
+    await adapter.search("things", [0.1, 0.2], limit=1)
+    assert "$1::halfvec" in conn.fetch_calls[-1][0]
+
+
+@pytest.mark.asyncio
+async def test_hnsw_search_applies_configured_ef_search_in_transaction() -> None:
+    """hnsw.ef_search is set transaction-locally on the query connection."""
+    adapter, conn = _adapter_with_conn(
+        PgvectorSettings(ensure_extension=False, index_type="hnsw", hnsw_ef_search=96)
+    )
+
+    await adapter.search("items", [0.1, 0.2], limit=3)
+
+    assert conn.fetchval_calls == [
+        ("SELECT set_config('hnsw.ef_search', $1, true)", ("96",))
+    ]
+    assert conn.transaction_entries == 1
+    assert conn.event_log[0] == ("tx", "begin")
+    assert conn.event_log[1][0] == "fetchval"
+    assert conn.event_log[2][0] == "fetch"
+    assert conn.event_log[3] == ("tx", "commit")
+
+
+@pytest.mark.asyncio
+async def test_ivfflat_search_does_not_apply_hnsw_ef_search() -> None:
+    """Legacy IVFFlat search runs without an HNSW transaction."""
+    adapter, conn = _adapter_with_conn(PgvectorSettings(ensure_extension=False))
+
+    await adapter.search("items", [0.1, 0.2], limit=3)
+
+    assert conn.fetchval_calls == []
+    assert conn.transaction_entries == 0
+
+
+@pytest.mark.asyncio
+async def test_existing_matching_legacy_index_is_kept() -> None:
+    """A legacy {table}_embedding_idx with matching definition is not duplicated."""
+    adapter, conn = _adapter_with_conn(PgvectorSettings(ensure_extension=False))
+    conn.ann_indexes = [
+        {
+            "index_name": "vec_things_embedding_idx",
+            "method": "ivfflat",
+            "opclass": "vector_cosine_ops",
+            "options": ["lists=100"],
+        }
+    ]
+
+    await adapter.create_collection("things", dimension=2, distance_metric="cosine")
+
+    sqls = [sql for sql, _ in conn.executed]
+    assert not any("CREATE INDEX" in sql for sql in sqls)
+    assert not any("DROP INDEX" in sql for sql in sqls)
+
+
+@pytest.mark.asyncio
+async def test_mismatched_existing_index_is_reported_and_rebuilt() -> None:
+    """A same-name index with stale build params is detected and replaced."""
+    adapter, conn = _adapter_with_conn(
+        PgvectorSettings(
+            ensure_extension=False,
+            index_type="hnsw",
+            hnsw_m=16,
+            hnsw_ef_construction=200,
+        )
+    )
+    logger = RecordingLogger()
+    adapter._logger = logger
+    desired_name = adapter._ann_index_name(
+        adapter._normalize_collection_name("things"),
+        "hnsw",
+        "vector_cosine_ops",
+        {"m": 16, "ef_construction": 200},
+    )
+    conn.ann_indexes = [
+        {
+            "index_name": desired_name,
+            "method": "hnsw",
+            "opclass": "vector_cosine_ops",
+            "options": ["m=16", "ef_construction=64"],
+        }
+    ]
+
+    await adapter.create_collection("things", dimension=2, distance_metric="cosine")
+
+    assert [event for event, _ in logger.warnings] == [
+        "pgvector-index-parameter-mismatch"
+    ]
+    fields = logger.warnings[0][1]
+    assert fields["existing_options"] == {"m": 16, "ef_construction": 64}
+    assert fields["requested_options"] == {"m": 16, "ef_construction": 200}
+
+    sqls = [sql for sql, _ in conn.executed]
+    drop_index = next(i for i, sql in enumerate(sqls) if "DROP INDEX" in sql)
+    create_index = next(i for i, sql in enumerate(sqls) if "CREATE INDEX" in sql)
+    assert drop_index < create_index
+    assert desired_name in sqls[create_index]
+    assert "ef_construction = 200" in sqls[create_index]
+
+
+@pytest.mark.asyncio
+async def test_switching_method_replaces_other_ann_index() -> None:
+    """Switching from IVFFlat to HNSW drops the old ANN index instead of adding one."""
+    adapter, conn = _adapter_with_conn(
+        PgvectorSettings(ensure_extension=False, index_type="hnsw")
+    )
+    logger = RecordingLogger()
+    adapter._logger = logger
+    conn.ann_indexes = [
+        {
+            "index_name": "vec_things_embedding_idx",
+            "method": "ivfflat",
+            "opclass": "vector_cosine_ops",
+            "options": ["lists=100"],
+        }
+    ]
+
+    await adapter.create_collection("things", dimension=2, distance_metric="cosine")
+
+    assert [event for event, _ in logger.warnings] == ["pgvector-index-method-mismatch"]
+    sqls = [sql for sql, _ in conn.executed]
+    assert any(
+        "DROP INDEX IF EXISTS" in sql and "vec_things_embedding_idx" in sql
+        for sql in sqls
+    )
+    assert any("USING hnsw" in sql for sql in sqls)
+    assert sum("CREATE INDEX" in sql for sql in sqls) == 1
+
+
+def test_decode_vector_converts_halfvec_like_objects() -> None:
+    """_decode_vector converts array-like halfvec values to plain floats."""
+
+    class HalfVectorLike:
+        def tolist(self) -> list[float]:
+            return [0.5, 0.25]
+
+    assert PgvectorAdapter._decode_vector(HalfVectorLike()) == [0.5, 0.25]
+    assert PgvectorAdapter._decode_vector(None) == []

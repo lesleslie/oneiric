@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
 from uuid import UUID, uuid4
 
 from pydantic import Field, SecretStr
@@ -22,7 +23,28 @@ from .vector_types import (
     VectorSearchResult,
 )
 
+if TYPE_CHECKING:
+    from oneiric.core.substrate_settings import SubstrateSettings
+
 SAFE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+MAX_IDENTIFIER_LENGTH = 63
+
+# pgvector's built-in index defaults, used when an existing index's reloptions
+# omit a key (reloptions only stores explicitly-set storage parameters).
+_INDEX_DEFAULT_OPTIONS: dict[str, int] = {
+    "m": 16,
+    "ef_construction": 64,
+    "lists": 100,
+}
+
+_DISTANCE_METRIC_ALIASES = {"l2": "euclidean", "ip": "dot_product"}
+
+
+class _ExistingAnnIndex(NamedTuple):
+    name: str
+    method: str
+    opclass: str | None
+    options: dict[str, int]
 
 
 class PgvectorSettings(VectorBaseSettings):
@@ -45,6 +67,39 @@ class PgvectorSettings(VectorBaseSettings):
         ge=1,
         description="Number of IVF lists to use when creating indexes.",
     )
+    index_type: Literal["ivfflat", "hnsw"] = Field(
+        default="ivfflat",
+        description=(
+            "ANN index method. ``ivfflat`` remains the default so existing "
+            "collections are unaffected; set ``hnsw`` to opt in."
+        ),
+    )
+    vector_type: Literal["vector", "halfvec"] = Field(
+        default="vector",
+        description=(
+            "pgvector storage type for the embedding column. ``halfvec`` "
+            "stores float16 vectors (up to 16,000 dimensions) and indexes "
+            "with the ``halfvec_*_ops`` operator classes."
+        ),
+    )
+    hnsw_m: int = Field(
+        default=16,
+        ge=2,
+        le=64,
+        description="HNSW ``m`` — max bi-directional links per node.",
+    )
+    hnsw_ef_construction: int = Field(
+        default=200,
+        ge=16,
+        le=1024,
+        description="HNSW ``ef_construction`` — candidate list size during index build.",
+    )
+    hnsw_ef_search: int = Field(
+        default=64,
+        ge=1,
+        le=1024,
+        description="HNSW ``ef_search`` — candidate list size applied to every query.",
+    )
     caller_namespace: str = Field(
         default="public",
         description=(
@@ -61,6 +116,25 @@ class PgvectorSettings(VectorBaseSettings):
         ),
     )
 
+    @classmethod
+    def from_substrate(cls, substrate: SubstrateSettings, **overrides: Any) -> Self:
+        """Resolve the substrate's ``warm__*`` knobs into pgvector settings.
+
+        Reads the three ``warm__hnsw_*`` knobs — otherwise declared on
+        ``SubstrateSettings`` and consumed nowhere — plus the warm distance
+        metric. ``index_type`` keeps its ``ivfflat`` default unless the
+        caller overrides it (e.g. ``index_type="hnsw"``).
+        """
+        metric = substrate.warm__distance_metric
+        params: dict[str, Any] = {
+            "hnsw_m": substrate.warm__hnsw_m,
+            "hnsw_ef_construction": substrate.warm__hnsw_ef_construction,
+            "hnsw_ef_search": substrate.warm__hnsw_ef_search,
+            "default_distance_metric": _DISTANCE_METRIC_ALIASES.get(metric, metric),
+        }
+        params.update(overrides)
+        return cls(**params)
+
 
 class PgvectorAdapter(VectorBase[PgvectorSettings]):
     metadata = AdapterMetadata(
@@ -73,6 +147,8 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             "metadata_filtering",
             "collections",
             "sql",
+            "hnsw",
+            "halfvec",
         ],
         stack_level=30,
         priority=450,
@@ -136,11 +212,12 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
         target_namespace = self.assert_caller_namespace_allowed(namespace)
         table = self._qualified_collection_for_namespace(collection, target_namespace)
         operator = self._distance_operator()
+        vector_type = self._settings.vector_type
         params: list[Any] = []
         sql_parts = [
             (
                 f"SELECT id, metadata, {'embedding' if include_vectors else 'NULL'} AS embedding, "
-                f"embedding {operator} $1::vector AS distance"
+                f"embedding {operator} $1::{vector_type} AS distance"
             ),
             f"FROM {table}",
         ]
@@ -154,14 +231,24 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
         params.append(limit)
         sql_parts.append(f"ORDER BY distance ASC LIMIT {limit_param}")
 
+        query = "\n".join(sql_parts)
         async with self._connection() as conn:
-            records = await conn.fetch("\n".join(sql_parts), *params)
+            if self._settings.index_type == "hnsw":
+                async with conn.transaction():
+                    await self._apply_hnsw_ef_search(conn)
+                    records = await conn.fetch(query, *params)
+            else:
+                records = await conn.fetch(query, *params)
         return [
             VectorSearchResult(
                 id=record["id"],
                 score=float(record["distance"]),
                 metadata=self._decode_metadata(record["metadata"]),
-                vector=record["embedding"] if include_vectors else None,
+                vector=(
+                    self._decode_vector(record["embedding"])
+                    if include_vectors
+                    else None
+                ),
             )
             for record in records
         ]
@@ -218,7 +305,9 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             VectorDocument(
                 id=record["id"],
                 metadata=self._decode_metadata(record["metadata"]),
-                vector=record["embedding"] if include_vectors else [],
+                vector=(
+                    self._decode_vector(record["embedding"]) if include_vectors else []
+                ),
             )
             for record in records
         ]
@@ -259,24 +348,228 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
                 )  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             # Safe: qualified/dimension from sanitized identifiers/function params, CREATE TABLE doesn't support parameterized identifiers.
             await conn.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                f"""
-                CREATE TABLE IF NOT EXISTS {qualified} (
-                    id TEXT PRIMARY KEY,
-                    embedding vector({dimension}),
-                    metadata JSONB DEFAULT '{{}}'::jsonb
-                )
-                """
+                self._create_table_sql(qualified, dimension)
             )
-            # Safe: table_name/qualified/operator_class from sanitized/validated inputs, CREATE INDEX doesn't support parameterized identifiers.
-            await conn.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                f"""
-                CREATE INDEX IF NOT EXISTS {table_name}_embedding_idx
-                ON {qualified}
-                USING ivfflat (embedding {operator_class})
-                WITH (lists = {self._settings.ivfflat_lists})
-                """
+            await self._ensure_ann_index(
+                conn, schema, table_name, qualified, operator_class
             )
         return True
+
+    def _create_table_sql(self, qualified: str, dimension: int) -> str:
+        vector_type = self._settings.vector_type
+        return f"""
+            CREATE TABLE IF NOT EXISTS {qualified} (
+                id TEXT PRIMARY KEY,
+                embedding {vector_type}({dimension}),
+                metadata JSONB DEFAULT '{{}}'::jsonb
+            )
+            """
+
+    async def _ensure_ann_index(
+        self,
+        conn: Any,
+        schema: str,
+        table_name: str,
+        qualified: str,
+        operator_class: str,
+    ) -> None:
+        method = self._settings.index_type
+        params = self._index_build_params()
+        desired_name = self._ann_index_name(table_name, method, operator_class, params)
+        existing = await self._fetch_ann_indexes(conn, schema, table_name)
+        matching = [
+            index
+            for index in existing
+            if self._index_matches(index, method, operator_class, params)
+        ]
+        keep = self._select_matching_index(matching, desired_name)
+        for index in existing:
+            if keep is not None and index.name == keep.name:
+                continue
+            self._log_replaced_index(
+                index,
+                method=method,
+                operator_class=operator_class,
+                params=params,
+                desired_name=desired_name,
+            )
+            # Safe: schema/index name are quoted identifiers from sanitized
+            # input or pg_catalog metadata; DROP INDEX takes no parameters.
+            await conn.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+                f"DROP INDEX IF EXISTS {self._quote_ident(schema)}."
+                f"{self._quote_ident(index.name.replace('"', '""'))}"
+            )
+        if keep is not None:
+            if keep.name != desired_name:
+                self._logger.info(
+                    "pgvector-index-existing",
+                    index=keep.name,
+                    requested_index=desired_name,
+                    method=method,
+                )
+            return
+        # Safe: index/table identifiers are sanitized; CREATE INDEX does not
+        # support parameterized identifiers.
+        await conn.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+            self._create_index_sql(desired_name, qualified, operator_class)
+        )
+
+    def _create_index_sql(
+        self, index_name: str, qualified: str, operator_class: str
+    ) -> str:
+        method = self._settings.index_type
+        if method == "hnsw":
+            options = (
+                f"m = {self._settings.hnsw_m}, "
+                f"ef_construction = {self._settings.hnsw_ef_construction}"
+            )
+        else:
+            options = f"lists = {self._settings.ivfflat_lists}"
+        return f"""
+            CREATE INDEX IF NOT EXISTS {index_name}
+            ON {qualified}
+            USING {method} (embedding {operator_class})
+            WITH ({options})
+            """
+
+    def _index_build_params(self) -> dict[str, int]:
+        if self._settings.index_type == "hnsw":
+            return {
+                "m": self._settings.hnsw_m,
+                "ef_construction": self._settings.hnsw_ef_construction,
+            }
+        return {"lists": self._settings.ivfflat_lists}
+
+    def _ann_index_name(
+        self,
+        table_name: str,
+        method: str,
+        operator_class: str,
+        params: dict[str, int],
+    ) -> str:
+        rendered = ",".join(f"{key}={params[key]}" for key in sorted(params))
+        signature = f"{table_name}|{method}:{operator_class}:{rendered}"
+        digest = hashlib.sha256(signature.encode()).hexdigest()[:10]
+        suffix = f"_embedding_{method}_{digest}_idx"
+        max_table_chars = MAX_IDENTIFIER_LENGTH - len(suffix)
+        base = (
+            table_name[:max_table_chars]
+            if len(table_name) > max_table_chars
+            else table_name
+        )
+        return f"{base}{suffix}"
+
+    async def _fetch_ann_indexes(
+        self, conn: Any, schema: str, table_name: str
+    ) -> list[_ExistingAnnIndex]:
+        records = await conn.fetch(
+            """
+            SELECT
+                i.relname AS index_name,
+                am.amname AS method,
+                opc.opcname AS opclass,
+                i.reloptions AS options
+            FROM pg_index x
+            JOIN pg_class i ON i.oid = x.indexrelid
+            JOIN pg_class t ON t.oid = x.indrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_am am ON am.oid = i.relam
+            LEFT JOIN pg_opclass opc ON opc.oid = x.indclass[0]
+            WHERE n.nspname = $1
+              AND t.relname = $2
+              AND am.amname IN ('hnsw', 'ivfflat')
+            """,
+            schema,
+            table_name,
+        )
+        return [
+            _ExistingAnnIndex(
+                name=str(record["index_name"]),
+                method=str(record["method"]),
+                opclass=record["opclass"],
+                options=self._parse_index_options(record["options"]),
+            )
+            for record in records or []
+        ]
+
+    @staticmethod
+    def _parse_index_options(raw: Any) -> dict[str, int]:
+        options: dict[str, int] = {}
+        if not raw:
+            return options
+        if isinstance(raw, str):
+            stripped = raw.strip("{}")
+            entries: Sequence[Any] = stripped.split(",") if stripped else []
+        else:
+            entries = raw
+        for entry in entries:
+            key, separator, value = str(entry).partition("=")
+            if not separator:
+                continue
+            try:
+                options[key.strip()] = int(value.strip())
+            except ValueError:
+                continue
+        return options
+
+    def _index_matches(
+        self,
+        existing: _ExistingAnnIndex,
+        method: str,
+        operator_class: str,
+        params: dict[str, int],
+    ) -> bool:
+        if existing.method != method or existing.opclass != operator_class:
+            return False
+        for key, expected in params.items():
+            observed = existing.options.get(key, _INDEX_DEFAULT_OPTIONS.get(key))
+            if observed != expected:
+                return False
+        return True
+
+    @staticmethod
+    def _select_matching_index(
+        matching: list[_ExistingAnnIndex], desired_name: str
+    ) -> _ExistingAnnIndex | None:
+        for index in matching:
+            if index.name == desired_name:
+                return index
+        return matching[0] if matching else None
+
+    def _log_replaced_index(
+        self,
+        existing: _ExistingAnnIndex,
+        *,
+        method: str,
+        operator_class: str,
+        params: dict[str, int],
+        desired_name: str,
+    ) -> None:
+        if self._index_matches(existing, method, operator_class, params):
+            event = "pgvector-index-duplicate"
+        elif existing.method == method:
+            event = "pgvector-index-parameter-mismatch"
+        else:
+            event = "pgvector-index-method-mismatch"
+        self._logger.warning(
+            event,
+            existing_index=existing.name,
+            existing_method=existing.method,
+            existing_opclass=existing.opclass,
+            existing_options=existing.options,
+            requested_index=desired_name,
+            requested_method=method,
+            requested_opclass=operator_class,
+            requested_options=params,
+        )
+
+    async def _apply_hnsw_ef_search(self, conn: Any) -> None:
+        # SET is a utility statement (no bind parameters) and hnsw.ef_search is
+        # per-connection; set it transaction-locally on the query's connection.
+        await conn.fetchval(
+            "SELECT set_config('hnsw.ef_search', $1, true)",
+            str(self._settings.hnsw_ef_search),
+        )
 
     async def delete_collection(self, name: str, **_: Any) -> bool:
         table_name = self._normalize_collection_name(name)
@@ -371,17 +664,18 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
         metric = self._settings.default_distance_metric.lower()
         if metric in {"euclidean", "l2"}:
             return "<->"
-        if metric in {"dot_product", "inner_product"}:
+        if metric in {"dot_product", "inner_product", "ip"}:
             return "<#>"
         return "<=>"
 
     def _index_operator(self, distance_metric: str) -> str:
         metric = distance_metric.lower()
+        prefix = "halfvec" if self._settings.vector_type == "halfvec" else "vector"
         if metric in {"euclidean", "l2"}:
-            return "vector_l2_ops"
-        if metric in {"dot_product", "inner_product"}:
-            return "vector_ip_ops"
-        return "vector_cosine_ops"
+            return f"{prefix}_l2_ops"
+        if metric in {"dot_product", "inner_product", "ip"}:
+            return f"{prefix}_ip_ops"
+        return f"{prefix}_cosine_ops"
 
     def assert_caller_namespace_allowed(self, target_namespace: str | None) -> str:
         """Enforce REQ-OSUB-B-004 default-deny across caller namespaces.
@@ -501,6 +795,15 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             return value
         return json.loads(value)
 
+    @staticmethod
+    def _decode_vector(value: Any) -> list[float]:
+        """Normalize a pgvector value (Vector/HalfVector/ndarray/list) to floats."""
+        if value is None:
+            return []
+        if hasattr(value, "tolist"):
+            value = value.tolist()
+        return [float(item) for item in value]
+
     async def _write_documents(
         self,
         collection: str,
@@ -509,9 +812,10 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
         upsert: bool,
     ) -> list[str]:
         table = self._qualified_collection(collection)
+        vector_type = self._settings.vector_type
         statement = f"""
             INSERT INTO {table} (id, embedding, metadata)
-            VALUES ($1, $2::vector, $3::jsonb)
+            VALUES ($1, $2::{vector_type}, $3::jsonb)
             """
         if upsert:
             statement += "ON CONFLICT (id) DO UPDATE SET embedding = EXCLUDED.embedding, metadata = EXCLUDED.metadata "
