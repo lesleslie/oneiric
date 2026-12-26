@@ -165,7 +165,7 @@ The Oneiric shell provides component-specific metadata:
 ```
 AdminShell (base class in oneiric/shell/core.py)
     ↓
-OneiricShell (oneiric/shell/adapter.py)
+OneiricShell (oneiric/shell/component.py)
 ```
 
 ### Key Methods
@@ -310,10 +310,10 @@ python -c "from oneiric.shell import OneiricShell; print('OK')"
 
 ### Circular Import Errors
 
-The adapter uses relative imports to avoid circular dependencies:
+The shell component uses relative imports to avoid circular dependencies:
 
 ```python
-# CORRECT (in adapter.py)
+# CORRECT (in component.py)
 from .core import AdminShell
 from .config import ShellConfig
 
@@ -350,7 +350,7 @@ asyncio.run(test())
 
 ### Adding New Helpers
 
-To add new convenience functions, edit `_add_oneiric_namespace()` in `adapter.py`:
+To add new convenience functions, edit `_add_oneiric_namespace()` in `component.py`:
 
 ```python
 def _add_oneiric_namespace(self) -> None:
@@ -367,7 +367,7 @@ async def _my_helper(self) -> None:
 
 ## Files
 
-- **`oneiric/shell/adapter.py`**: OneiricShell implementation
+- **`oneiric/shell/component.py`**: OneiricShell implementation
 - **`oneiric/shell/core.py`**: Base AdminShell class
 - **`oneiric/shell/session_tracker.py`**: SessionEventEmitter for MCP tracking
 - **`oneiric/shell/event_models.py`**: Pydantic models for session events

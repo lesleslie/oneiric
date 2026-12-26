@@ -1,4 +1,4 @@
-from .adapter import OneiricShell
+from .component import OneiricShell
 from .config import ShellConfig
 from .core import AdminShell
 from .event_models import (
