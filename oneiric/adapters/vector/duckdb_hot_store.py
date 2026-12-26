@@ -13,6 +13,12 @@ Substrate level (this file):
   - DuckDB-backed; HNSW index; metadata filter helpers.
   - Stateless helpers: ``_to_naive_utc``, ``_strip_tz_suffix``.
 
+Registry note: ``DuckdbHotStore`` is deliberately **not** a registered vector
+adapter. It is a concrete HotStore substrate class consumed directly, carries
+no ``AdapterMetadata``, and is not exported from
+``oneiric.adapters.vector.__init__``; ``use("vector", provider="duckdb_hot_store")``
+is not a supported resolution path.
+
 NOT in scope (stay in AkoSHA):
   - Code-graph sub-features: ``initialize_code_graphs_table``,
     ``store_code_graph``, ``get_code_graph``, ``list_code_graphs``

@@ -46,7 +46,7 @@ def test_substrate_settings_default_construction() -> None:
     assert s.substrate.cold__prefix == "akosha/"
     assert s.substrate.cold__compression == "snappy"
     assert s.substrate.cold__retention_days == 365
-    assert s.substrate.embedding__backend == "llama_server"
+    assert s.substrate.embedding__backend == "llama_cpp"
     assert s.substrate.embedding__model == "nomic-embed-text"
     assert s.substrate.embedding__dim == FLEET_EMBEDDING_DIM
     assert s.substrate.embedding__normalize is True
@@ -164,6 +164,42 @@ def test_substrate_embedding_dimensions_must_agree() -> None:
     custom = SubstrateSettings(embedding__dim=1536, warm__embedding_dim=1536)
     assert custom.embedding__dim == 1536
     assert custom.warm__embedding_dim == 1536
+
+
+def test_substrate_embedding_backend_vocabulary_matches_chain_legs() -> None:
+    """``embedding__backend`` names the legs EmbeddingService can select."""
+    for leg in ("openai_direct", "llama_cpp", "minimax", "model2vec", "mock"):
+        assert SubstrateSettings(embedding__backend=leg).embedding__backend == leg
+
+    for retired in ("llama_server", "openai", "fastembed"):
+        with pytest.raises(ValueError):
+            SubstrateSettings(embedding__backend=retired)
+
+
+def test_substrate_env_var_embedding_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``ONEIRIC__SUBSTRATE__EMBEDDING__BACKEND`` resolves the reconciled leg."""
+    monkeypatch.setenv("ONEIRIC__SUBSTRATE__EMBEDDING__BACKEND", "openai_direct")
+    s = load_settings()
+    assert s.substrate.embedding__backend == "openai_direct"
+
+
+def test_substrate_embedding_endpoint_requires_http_leg() -> None:
+    """``embedding__endpoint_url`` is rejected for offline legs."""
+    for leg in ("openai_direct", "llama_cpp", "minimax"):
+        s = SubstrateSettings(
+            embedding__backend=leg,
+            embedding__endpoint_url="http://127.0.0.1:9999",
+        )
+        assert s.embedding__endpoint_url == "http://127.0.0.1:9999"
+
+    for leg in ("model2vec", "mock"):
+        with pytest.raises(ValueError, match="embedding__endpoint_url"):
+            SubstrateSettings(
+                embedding__backend=leg,
+                embedding__endpoint_url="http://127.0.0.1:9999",
+            )
 
 
 def test_substrate_settings_invalid_backend_rejected() -> None:

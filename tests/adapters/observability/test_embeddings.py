@@ -12,6 +12,8 @@ loader was replaced by the probe chain. Real-backend tests live in
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 
@@ -25,6 +27,14 @@ from oneiric.adapters.observability.embeddings import (
 def embedding_service() -> EmbeddingService:
     """Create EmbeddingService instance."""
     return EmbeddingService()
+
+
+@pytest.fixture(autouse=True)
+def _clean_embedding_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """EmbeddingSettings reads ONEIRIC__EMBEDDINGS__* from the environment."""
+    for key in list(os.environ):
+        if key.startswith("ONEIRIC__EMBEDDINGS__"):
+            monkeypatch.delenv(key, raising=False)
 
 
 # ---------------------------------------------------------------------------

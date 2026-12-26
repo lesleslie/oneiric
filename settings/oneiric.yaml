@@ -44,6 +44,12 @@
 #     await bridge.use("queue", provider="lavinmq")
 #
 # See docs/plans/2026-11-08-lavinmq-provider-pinning.md.
+#
+# `vector` is pinned the same way. AgentDB carries priority 600, above
+# pgvector (450), so an unpinned `use("vector")` resolves to AgentDB while the
+# fleet intends pgvector for the warm tier. The pin names pgvector explicitly;
+# `use("vector", provider="agentdb")` still opts into AgentDB per call.
 adapters:
   selections:
     queue: "redis-streams"
+    vector: "pgvector"

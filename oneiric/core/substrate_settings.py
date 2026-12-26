@@ -5,7 +5,10 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.adapters.observability.embedding_contract import (
+    FLEET_EMBEDDING_DIM,
+    EmbeddingBackend,
+)
 
 
 class SubstrateSettings(BaseSettings):
@@ -35,6 +38,9 @@ class SubstrateSettings(BaseSettings):
     Per-component overrides (e.g. ``MAHAVISHNU__POOL__WORKERS_PER_INSTANCE``)
     still flow through the higher layers documented in
     ``OneiricSettings.settings_customise_sources``.
+
+    The ``embedding__*`` knobs resolve into the embedding chain through
+    ``EmbeddingSettings.from_substrate(...)``.
 
     See ``docs/plans/2026-10-12-shared-bodai-substrate-phase-e1.md``.
     """
@@ -197,18 +203,24 @@ class SubstrateSettings(BaseSettings):
     )
 
     # ---- Embedding ----------------------------------------------------
-    embedding__backend: Literal["openai", "fastembed", "llama_server"] = Field(
-        default="llama_server",
+    embedding__backend: EmbeddingBackend = Field(
+        default="llama_cpp",
         description=(
-            "Embedding-model backend. ``llama_server`` (default) routes "
-            "through the local llama.cpp-compatible endpoint; "
-            "``openai`` is the cloud-paid tier; ``fastembed`` is "
-            "the offline CPU tier."
+            "Embedding-chain leg to use. Names match the legs "
+            "``EmbeddingService`` can select: ``openai_direct`` (fleet "
+            "OpenAI leg), ``llama_cpp`` (local llama.cpp-compatible "
+            "server, default), ``minimax`` (cloud), ``model2vec`` "
+            "(offline CPU) or ``mock`` (deterministic fallback, never "
+            "semantic). There is no fastembed leg."
         ),
     )
     embedding__model: str = Field(
         default="nomic-embed-text",
-        description="Embedding-model identifier (provider-specific).",
+        description=(
+            "Model identifier for the selected backend. "
+            "``EmbeddingSettings.from_substrate`` maps it onto that "
+            "leg's model field."
+        ),
     )
     embedding__dim: int = Field(
         default=FLEET_EMBEDDING_DIM,
@@ -240,8 +252,9 @@ class SubstrateSettings(BaseSettings):
     embedding__endpoint_url: str | None = Field(
         default=None,
         description=(
-            "Override endpoint URL for the ``llama_server`` "
-            "backend. Defaults to the per-component local value."
+            "Override the base URL for an HTTP embedding leg "
+            "(``openai_direct``, ``llama_cpp`` or ``minimax``). Rejected "
+            "for the offline ``model2vec`` and ``mock`` legs."
         ),
     )
 
@@ -363,5 +376,18 @@ class SubstrateSettings(BaseSettings):
                 "accepts every vector the embedding tier produces; "
                 f"got embedding__dim={self.embedding__dim}, "
                 f"warm__embedding_dim={self.warm__embedding_dim}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _embedding_endpoint_matches_backend(self) -> Self:
+        if self.embedding__endpoint_url is not None and self.embedding__backend in (
+            "model2vec",
+            "mock",
+        ):
+            raise ValueError(
+                "embedding__endpoint_url only applies to HTTP embedding legs "
+                "(openai_direct, llama_cpp, minimax); "
+                f"backend is {self.embedding__backend!r}"
             )
         return self

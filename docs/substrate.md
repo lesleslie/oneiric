@@ -43,7 +43,7 @@ lifecycle contract:
 | `database` | `sqlite`, `postgres`, `libsql`, `turso` | SQL with migrations, ACID transactions. |
 | `cache` | `memory`, `redis`, `multitier`, `snapshot`| KV reads, hot-tier state, session caches. |
 | `queue` | `redis_streams`, `kafka`, `pubsub`, `nats`| Durable background work, fanout, WAL. |
-| `vector` | `pgvector`, `qdrant`, `duckdb_hot_store` | Embedding storage + similarity search. |
+| `vector` | `pgvector`, `agentdb`, `qdrant` | Embedding storage + similarity search. (`DuckdbHotStore` is a HotStore class, not a registered adapter.) |
 | `embedding`| `openai`, `local`, `probe_chain` | Compute embeddings (L2-normalized). |
 
 Together they replace the old cross-component storage surface's

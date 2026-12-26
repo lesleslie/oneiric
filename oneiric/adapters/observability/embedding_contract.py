@@ -9,6 +9,20 @@ such as Akosha can adopt them from the module that owns the chain.
 
 from __future__ import annotations
 
+from typing import Literal
+
+#: Leg names shared by ``SubstrateSettings.embedding__backend`` and
+#: ``EmbeddingSettings.backend``. They are the legs ``EmbeddingService`` can
+#: actually select; there is no ``fastembed`` leg and the local llama.cpp leg
+#: is named ``llama_cpp``.
+type EmbeddingBackend = Literal[
+    "openai_direct",
+    "llama_cpp",
+    "minimax",
+    "model2vec",
+    "mock",
+]
+
 #: Fleet index embedding model. ``text-embedding-3-large`` is natively 3072
 #: wide and Matryoshka-truncatable, so the fleet can request the fleet width
 #: on every OpenAI leg.

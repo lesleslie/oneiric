@@ -18,6 +18,8 @@ see ``docs/plans/2026-08-22-hybrid-embeddings-design.md``.
 
 from __future__ import annotations
 
+import os
+
 import httpx2 as httpx
 import numpy as np
 import pytest
@@ -29,6 +31,15 @@ from oneiric.adapters.observability.embeddings import (
     FLEET_EMBEDDING_SPACE,
     EmbeddingService,
 )
+
+
+@pytest.fixture(autouse=True)
+def _clean_embedding_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """EmbeddingSettings now reads ONEIRIC__EMBEDDINGS__* from the environment."""
+    for key in list(os.environ):
+        if key.startswith("ONEIRIC__EMBEDDINGS__"):
+            monkeypatch.delenv(key, raising=False)
+
 
 # ---------------------------------------------------------------------------
 # Test helpers — patch httpx.AsyncClient with MockTransport.

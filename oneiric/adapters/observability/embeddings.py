@@ -26,6 +26,10 @@ Backwards compatibility:
 - ``__init__`` accepts an optional ``EmbeddingSettings`` instance; if
   omitted, default settings enable every backend.
 
+``EmbeddingSettings.backend`` restricts the probe chain to a single leg;
+``EmbeddingSettings.normalize`` and ``batch_size`` control the vectors
+returned by ``encode`` / ``encode_batch``.
+
 The previous implementation hardcoded ``all-MiniLM-L6-v2`` with 384
 dimensions via optional sentence-transformers (which was never
 installed in production). This rewrite replaces that with the chain
@@ -59,7 +63,7 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -135,12 +139,7 @@ class EmbeddingService:
             await self._openai_adapter.cleanup()
             self._openai_adapter = None
 
-        probe_order = (
-            ("openai_direct", self._probe_openai),
-            ("llama_cpp", self._probe_llama_cpp),
-            ("minimax", self._probe_minimax),
-            ("model2vec", self._probe_model2vec),
-        )
+        probe_order = self._probe_order()
 
         for name, probe_fn in probe_order:
             try:
@@ -171,6 +170,26 @@ class EmbeddingService:
             extra={"dimension": self._backend_dim},
         )
 
+    def _probe_order(
+        self,
+    ) -> tuple[tuple[str, Callable[[], Awaitable[bool]]], ...]:
+        """Probe order for ``initialize``: full chain or the selected leg."""
+        legs: tuple[tuple[str, Callable[[], Awaitable[bool]]], ...] = (
+            ("openai_direct", self._probe_openai),
+            ("llama_cpp", self._probe_llama_cpp),
+            ("minimax", self._probe_minimax),
+            ("model2vec", self._probe_model2vec),
+        )
+        selected = self._settings.backend
+        if selected is None:
+            return legs
+        if selected == "mock":
+            return ()
+        for name, probe_fn in legs:
+            if name == selected:
+                return ((name, probe_fn),)
+        raise ValueError(f"Unknown embedding backend {selected!r}")
+
     def is_available(self) -> bool:
         """Whether a real (non-mock) backend was selected at initialize."""
         return self._backend not in ("mock", "uninitialized")
@@ -200,19 +219,8 @@ class EmbeddingService:
                 "EmbeddingService.initialize() must be awaited before encode()"
             )
 
-        if self._backend == "openai_direct":
-            results = await self._encode_openai([text])
-            return results[0]
-        if self._backend == "llama_cpp":
-            results = await self._encode_llama_cpp([text])
-            return results[0]
-        if self._backend == "minimax":
-            results = await self._encode_minimax([text])
-            return results[0]
-        if self._backend == "model2vec":
-            results = self._encode_model2vec([text])
-            return results[0]
-        return self._generate_fallback_embedding(text)
+        results = await self._encode_batch_unchecked([text])
+        return results[0]
 
     async def encode_batch(self, texts: Sequence[str]) -> list[np.ndarray]:
         """Generate embeddings for multiple texts.
@@ -231,15 +239,37 @@ class EmbeddingService:
                 "EmbeddingService.initialize() must be awaited before encode_batch()"
             )
 
+        return await self._encode_batch_unchecked(list(texts))
+
+    async def _encode_batch_unchecked(self, texts: list[str]) -> list[np.ndarray]:
+        if not texts:
+            return []
+        batch_size = max(1, self._settings.batch_size)
+        vectors: list[np.ndarray] = []
+        for start in range(0, len(texts), batch_size):
+            chunk = texts[start : start + batch_size]
+            vectors.extend(await self._encode_chunk(chunk))
+        return [self._normalize_vector(vector) for vector in vectors]
+
+    async def _encode_chunk(self, texts: list[str]) -> list[np.ndarray]:
         if self._backend == "openai_direct":
-            return await self._encode_openai(list(texts))
+            return await self._encode_openai(texts)
         if self._backend == "llama_cpp":
-            return await self._encode_llama_cpp(list(texts))
+            return await self._encode_llama_cpp(texts)
         if self._backend == "minimax":
-            return await self._encode_minimax(list(texts))
+            return await self._encode_minimax(texts)
         if self._backend == "model2vec":
-            return self._encode_model2vec(list(texts))
+            return self._encode_model2vec(texts)
         return [self._generate_fallback_embedding(t) for t in texts]
+
+    def _normalize_vector(self, vector: np.ndarray) -> np.ndarray:
+        arr = np.asarray(vector, dtype=np.float32)
+        if not self._settings.normalize:
+            return arr
+        norm = float(np.linalg.norm(arr))
+        if norm > 0:
+            return (arr / norm).astype(np.float32)
+        return arr
 
     async def embed_trace(self, trace: dict[str, Any]) -> np.ndarray:
         """Generate an embedding for an OpenTelemetry-shaped trace dict.
@@ -333,6 +363,7 @@ class EmbeddingService:
                 api_key=SecretStr(self._settings.openai_api_key),
                 base_url=self._settings.openai_base_url,
                 timeout=float(self._settings.openai_timeout_seconds),
+                batch_size=self._settings.batch_size,
             )
         )
         try:
@@ -420,7 +451,10 @@ class EmbeddingService:
         except ImportError:
             return False
         try:
-            model = StaticModel.from_pretrained(self._settings.model2vec_model_name)
+            model = StaticModel.from_pretrained(
+                self._settings.model2vec_model_name,
+                **self._model2vec_load_kwargs(),
+            )
             vec = model.encode(["probe"])
             self._backend_dim = int(vec.shape[1])
             # Cache the loaded model for subsequent encode calls.
@@ -517,7 +551,15 @@ class EmbeddingService:
         if model is None:
             from model2vec import StaticModel  # ty: ignore[import-not-found]
 
-            model = StaticModel.from_pretrained(self._settings.model2vec_model_name)
+            model = StaticModel.from_pretrained(
+                self._settings.model2vec_model_name,
+                **self._model2vec_load_kwargs(),
+            )
             self._model2vec_model = model
         arr = model.encode(texts.copy())
         return [np.asarray(row, dtype=np.float32) for row in arr]
+
+    def _model2vec_load_kwargs(self) -> dict[str, Any]:
+        if self._settings.model2vec_cache_dir:
+            return {"cache_dir": self._settings.model2vec_cache_dir}
+        return {}
