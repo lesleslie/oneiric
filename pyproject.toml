@@ -503,6 +503,15 @@ llm = [
 "llm-openai" = [
     "openai>=2.44.0",
 ]
+# The native routing service resolves models through the packaged
+# catalogue (`oneiric.routing`). The `typesafe` extra is what makes
+# `pydantic_ai.models.typesafe` -- the decision model the routing service
+# classifies with -- importable; the base install does not carry
+# `typesafe-sdk`. Optional, so Oneiric takes no mandatory new dependency:
+# install with `uv sync --group routing`.
+routing = [
+    "pydantic-ai-slim[typesafe]~=2.71",
+]
 "messaging-mailgun" = [
     "httpx2>=0.28.1",
 ]

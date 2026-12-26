@@ -5,6 +5,10 @@ The operator file may declare providers that never join the live
 declaration is validated when the chain is built, so a field
 ``ProviderConfig`` cannot model fails at load time instead of the first
 time something asks for that provider.
+
+The catalogue also carries the task-routing keys, and those are matched
+without regard to case: the shipped file spells the categories in upper
+case, a caller may ask in lower case.
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from oneiric.adapters.llm.config import LLMSettings
+from oneiric.adapters.llm.config import LLMSettings, ProviderConfig
 
 _TEMPLATE_FIELDS = (
     "    endpoint_id_env: RUNPOD_PUBLIC_ENDPOINT_ID\n"
@@ -105,3 +109,12 @@ def test_shipped_catalogue_declares_the_openai_leg() -> None:
     runpod = settings.providers["runpod_public"]
     assert runpod["endpoint_id_env"] == "RUNPOD_PUBLIC_ENDPOINT_ID"
     assert runpod["base_url_template"] == "https://api.runpod.ai/v2/{endpoint_id}/v1"
+
+
+def test_task_routing_key_matches_regardless_of_case() -> None:
+    """A lowercase task type must find an upper-case catalogue key."""
+    provider = ProviderConfig(task_routing={"CODE_GENERATION": "MiniMax-M4"})
+
+    assert provider.resolve_task_routing("code_generation") == "MiniMax-M4"
+    assert provider.resolve_task_routing("CODE_GENERATION") == "MiniMax-M4"
+    assert provider.resolve_task_routing("not_a_task") is None
