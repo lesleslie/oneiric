@@ -23,7 +23,12 @@ import numpy as np
 import pytest
 
 from oneiric.adapters.observability.embedding_settings import EmbeddingSettings
-from oneiric.adapters.observability.embeddings import EmbeddingService
+from oneiric.adapters.observability.embeddings import (
+    FLEET_EMBEDDING_DIM,
+    FLEET_EMBEDDING_MODEL,
+    FLEET_EMBEDDING_SPACE,
+    EmbeddingService,
+)
 
 # ---------------------------------------------------------------------------
 # Test helpers — patch httpx.AsyncClient with MockTransport.
@@ -121,7 +126,7 @@ def test_generate_fallback_embedding_shape() -> None:
     svc = EmbeddingService()
     emb = svc._generate_fallback_embedding("trace-abc")
     assert isinstance(emb, np.ndarray)
-    assert emb.shape == (384,)
+    assert emb.shape == (FLEET_EMBEDDING_DIM,)
     # L2-normalized
     assert abs(float(np.linalg.norm(emb)) - 1.0) < 1e-5
 
@@ -160,14 +165,14 @@ async def test_embed_trace_returns_ndarray_when_no_backend_available() -> None:
     svc = EmbeddingService()
     result = await svc.embed_trace({"trace_id": "fallback-trace"})
     assert isinstance(result, np.ndarray)
-    assert result.shape == (384,)
+    assert result.shape == (FLEET_EMBEDDING_DIM,)
 
 
 @pytest.mark.asyncio
 async def test_embed_trace_handles_missing_trace_id() -> None:
     svc = EmbeddingService()
     result = await svc.embed_trace({})  # no trace_id key
-    assert result.shape == (384,)
+    assert result.shape == (FLEET_EMBEDDING_DIM,)
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +187,9 @@ def test_otel_storage_settings_rejects_non_postgresql_scheme() -> None:
     from oneiric.adapters.observability.settings import OTelStorageSettings
 
     with pytest.raises(ValueError, match="postgresql://"):
-        OTelStorageSettings(connection_string="mysql://user:pass@host/db")  # betterleaks:allow -- synthetic test input
+        OTelStorageSettings(
+            connection_string="mysql://user:pass@host/db"
+        )  # betterleaks:allow -- synthetic test input
 
 
 # ---------------------------------------------------------------------------
@@ -661,7 +668,6 @@ async def test_initialize_selects_llama_cpp_when_first_probe_succeeds(
     assert svc.dimension() == 2
 
 
-
 async def test_initialize_exception_in_probe_does_not_break_chain(monkeypatch) -> None:
     """An unhandled exception in one probe is logged and the chain continues."""
     # The probe methods already swallow httpx.HTTPError. We verify the
@@ -766,4 +772,194 @@ async def test_embed_trace_falls_back_when_encode_raises(monkeypatch) -> None:
     # embed_trace should catch the encode failure and return the mock fallback
     result = await svc.embed_trace({"trace_id": "abc", "service": "s"})
     assert isinstance(result, np.ndarray)
-    assert result.shape == (384,)
+    assert result.shape == (FLEET_EMBEDDING_DIM,)
+
+
+# ---------------------------------------------------------------------------
+# Fleet embedding contract, width cross-check, and direct-OpenAI leg
+# ---------------------------------------------------------------------------
+
+
+def test_fleet_embedding_constants_are_exported_from_service_module() -> None:
+    assert FLEET_EMBEDDING_MODEL == "text-embedding-3-large"
+    assert FLEET_EMBEDDING_DIM == 1024
+    assert FLEET_EMBEDDING_SPACE == "openai:text-embedding-3-large:1024"
+
+
+def test_embedding_settings_defaults_and_width_cross_check() -> None:
+    settings = EmbeddingSettings()
+    assert settings.llama_cpp_base_url == "http://localhost:8081"
+    assert settings.dimension == FLEET_EMBEDDING_DIM
+    assert settings.mock_dimension == FLEET_EMBEDDING_DIM
+    assert settings.openai_base_url == "https://api.openai.com/v1"
+    assert settings.openai_model == FLEET_EMBEDDING_MODEL
+
+    with pytest.raises(ValueError, match="fleet embedding width"):
+        EmbeddingSettings(dimension=1536)
+
+
+def test_embedding_service_rejects_non_fleet_width() -> None:
+    settings = EmbeddingSettings()
+    settings.dimension = 768
+    with pytest.raises(ValueError, match="fleet embedding width"):
+        EmbeddingService(settings=settings)
+
+
+def test_otel_storage_width_accepts_above_1024_and_model_uses_fleet_dim() -> None:
+    from oneiric.adapters.observability.models import TraceModel
+    from oneiric.adapters.observability.settings import OTelStorageSettings
+
+    assert OTelStorageSettings().embedding_dimension == FLEET_EMBEDDING_DIM
+    assert OTelStorageSettings(embedding_dimension=1536).embedding_dimension == 1536
+    assert OTelStorageSettings(embedding_dimension=3072).embedding_dimension == 3072
+    with pytest.raises(ValueError):
+        OTelStorageSettings(embedding_dimension=4097)
+
+    embedding_column = TraceModel.__table__.columns["embedding"]
+    assert embedding_column.type.dim == FLEET_EMBEDDING_DIM
+
+
+async def test_probe_openai_without_api_key_returns_false() -> None:
+    svc = EmbeddingService(settings=EmbeddingSettings(openai_api_key=None))
+    assert await svc._probe_openai() is False
+    assert svc._openai_adapter is None
+
+
+async def test_probe_openai_uses_fleet_model_and_width(monkeypatch) -> None:
+    from oneiric.adapters.embedding.openai import OpenAIEmbeddingAdapter
+
+    captured: dict[str, object] = {}
+
+    async def fake_init(self) -> None:
+        captured["model"] = self._settings.model
+        captured["dimensions"] = self._settings.dimensions
+        captured["base_url"] = self._settings.base_url
+        self._last_dimensions = FLEET_EMBEDDING_DIM
+
+    monkeypatch.setattr(OpenAIEmbeddingAdapter, "init", fake_init)
+
+    svc = EmbeddingService(settings=EmbeddingSettings(openai_api_key="sk-test"))
+    assert await svc._probe_openai() is True
+    assert captured == {
+        "model": FLEET_EMBEDDING_MODEL,
+        "dimensions": FLEET_EMBEDDING_DIM,
+        "base_url": "https://api.openai.com/v1",
+    }
+    assert svc._backend_dim == FLEET_EMBEDDING_DIM
+
+
+async def test_probe_openai_init_failure_returns_false(monkeypatch) -> None:
+    from oneiric.adapters.embedding.openai import OpenAIEmbeddingAdapter
+    from oneiric.core.lifecycle import LifecycleError
+
+    async def failing_init(self) -> None:
+        raise LifecycleError("unreachable")
+
+    monkeypatch.setattr(OpenAIEmbeddingAdapter, "init", failing_init)
+
+    svc = EmbeddingService(settings=EmbeddingSettings(openai_api_key="sk-test"))
+    assert await svc._probe_openai() is False
+    assert svc._openai_adapter is None
+
+
+async def test_initialize_prefers_openai_direct_over_llama_cpp(monkeypatch) -> None:
+    from oneiric.adapters.embedding.openai import OpenAIEmbeddingAdapter
+
+    calls: list[str] = []
+
+    async def fake_init(self) -> None:
+        calls.append("openai_direct")
+        self._last_dimensions = FLEET_EMBEDDING_DIM
+
+    async def llama_probe(self) -> bool:
+        calls.append("llama_cpp")
+        return True
+
+    monkeypatch.setattr(OpenAIEmbeddingAdapter, "init", fake_init)
+    monkeypatch.setattr(EmbeddingService, "_probe_llama_cpp", llama_probe)
+
+    svc = EmbeddingService(
+        settings=EmbeddingSettings(
+            openai_api_key="sk-test",
+            minimax_enabled=False,
+            model2vec_enabled=False,
+        )
+    )
+    await svc.initialize()
+    assert svc.backend_name() == "openai_direct"
+    assert svc.is_available() is True
+    assert svc.dimension() == FLEET_EMBEDDING_DIM
+    assert calls == ["openai_direct"]
+
+
+async def test_encode_routes_to_openai_adapter() -> None:
+    from oneiric.adapters.embedding.embedding_interface import (
+        EmbeddingBatch,
+        EmbeddingResult,
+    )
+
+    class FakeOpenAIAdapter:
+        async def embed_texts(self, texts: list[str]) -> EmbeddingBatch:
+            results = [
+                EmbeddingResult(
+                    text=text,
+                    embedding=[1.0, 0.0],
+                    model=FLEET_EMBEDDING_MODEL,
+                    dimensions=2,
+                )
+                for text in texts
+            ]
+            return EmbeddingBatch(
+                results=results,
+                model=FLEET_EMBEDDING_MODEL,
+                batch_size=len(results),
+            )
+
+    svc = EmbeddingService()
+    svc._backend = "openai_direct"
+    svc._openai_adapter = FakeOpenAIAdapter()
+
+    single = await svc.encode("hello")
+    assert single.shape == (2,)
+    batch = await svc.encode_batch(["a", "b"])
+    assert len(batch) == 2
+
+
+async def test_initialize_mock_fallback_disabled_raises(monkeypatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("nothing reachable")
+
+    _install_mock_client(monkeypatch, handler)
+    svc = EmbeddingService(
+        settings=EmbeddingSettings(
+            openai_enabled=False,
+            llama_cpp_enabled=True,
+            minimax_enabled=False,
+            model2vec_enabled=False,
+            mock_fallback=False,
+        )
+    )
+    with pytest.raises(RuntimeError, match="mock_fallback is disabled"):
+        await svc.initialize()
+    assert svc.backend_name() == "uninitialized"
+
+
+async def test_probe_encode_via_sends_headers(monkeypatch) -> None:
+    captured: dict[str, str | None] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["authorization"] = request.headers.get("Authorization")
+        return httpx.Response(200, content=b'{"data": [{"embedding": [0.5, 0.6]}]}')
+
+    factory = _make_async_client_factory(handler)
+    svc = EmbeddingService()
+    client = factory(timeout=5)
+    result = await svc._probe_encode_via(
+        client,
+        "https://example.com/embed",
+        "model",
+        ["probe"],
+        headers={"Authorization": "Bearer test-key"},
+    )
+    assert result is not None
+    assert captured["authorization"] == "Bearer test-key"

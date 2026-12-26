@@ -1878,12 +1878,15 @@ class TestOTelStorageSettings:
     """Coverage for OTelStorageSettings."""
 
     def test_defaults(self) -> None:
+        from oneiric.adapters.observability.embedding_contract import (
+            FLEET_EMBEDDING_DIM,
+        )
         from oneiric.adapters.observability.settings import OTelStorageSettings
 
         s = OTelStorageSettings()
         assert s.connection_string.startswith("postgresql://")
         assert s.embedding_model == "all-MiniLM-L6-v2"
-        assert s.embedding_dimension == 384
+        assert s.embedding_dimension == FLEET_EMBEDDING_DIM
         assert s.batch_size == 100
         assert s.batch_interval_seconds == 5
 
@@ -2581,11 +2584,14 @@ class TestOTelFlushBufferPeriodically:
                 return
             raise asyncio.CancelledError()
 
-        with patch("asyncio.sleep", side_effect=_mock_sleep), patch.object(
-            adapter,
-            "_flush_buffer",
-            new_callable=AsyncMock,
-            side_effect=Exception("Flush error"),
+        with (
+            patch("asyncio.sleep", side_effect=_mock_sleep),
+            patch.object(
+                adapter,
+                "_flush_buffer",
+                new_callable=AsyncMock,
+                side_effect=Exception("Flush error"),
+            ),
         ):
             await adapter._flush_buffer_periodically()
 
@@ -2740,7 +2746,6 @@ class TestSentryRequireSDK:
                 adapter._require_sdk()
         finally:
             sentry_mod.sentry_sdk = original_sdk
-
 
     def test_sdk_missing(self) -> None:
         import oneiric.adapters.monitoring.sentry as sentry_mod

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 from oneiric.adapters.observability.migrations import (
     create_ivfflat_index_if_ready,
     create_otel_schema,
@@ -55,6 +56,7 @@ async def test_create_and_drop_schema_and_vector_index() -> None:
     await create_otel_schema(session)
     assert len(session.statements) == 15
     assert "CREATE TABLE IF NOT EXISTS otel_traces" in session.statements[0]
+    assert f"embedding VECTOR({FLEET_EMBEDDING_DIM})" in session.statements[0]
     assert "ix_traces_attributes_gin" in "".join(session.statements)
     assert session.commits == 1
 

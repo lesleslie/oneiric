@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 from oneiric.adapters.observability.models import TraceModel
 
 
@@ -35,7 +36,7 @@ async def sample_traces_with_embeddings():
                 "service": f"test-service-{i % 2}",  # Alternate between services
                 "operation": f"test_op_{i}",
             },
-            embedding=np.random.rand(384).tolist(),  # Random 384-dim embedding
+            embedding=np.random.rand(FLEET_EMBEDDING_DIM).tolist(),
         )
         sample_traces.append(trace)
 

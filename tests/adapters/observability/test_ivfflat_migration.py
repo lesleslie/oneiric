@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 from oneiric.adapters.observability.migrations import (
     create_ivfflat_index_if_ready,
     create_otel_schema,
@@ -67,7 +68,7 @@ async def test_ivfflat_index_created_above_threshold(otel_db_session):
     import numpy as np
 
     for i in range(1500):
-        embedding = np.random.rand(384).tolist()
+        embedding = np.random.rand(FLEET_EMBEDDING_DIM).tolist()
         await otel_db_session.execute(
             text("""
                 INSERT INTO otel_traces (id, trace_id, name, start_time, status, attributes, embedding)

@@ -1,18 +1,23 @@
-"""Hybrid EmbeddingService with a 4-backend probe chain.
+"""Hybrid EmbeddingService with a probe chain.
 
 The Bodai ecosystem needs real semantic embeddings without forcing a
 heavy ONNX/torch dependency on every component. This service probes a
 chain of HTTP and pure-numpy backends at ``initialize()`` time and
 selects the first responder:
 
-    1. llama.cpp server     preferred local    http://localhost:8080
-    2. MiniMax (ZhipuAI)    cloud              https://api.minimax.chat/v1
-    3. Model2Vec            pure-numpy offline minishlab/potion-base-32M
-    4. Mock                 last resort        deterministic Gaussian
+    1. OpenAI direct         fleet index        https://api.openai.com/v1
+    2. llama.cpp server      local              http://localhost:8081
+    3. MiniMax (ZhipuAI)     cloud              https://api.minimax.chat/v1
+    4. Model2Vec             pure-numpy offline minishlab/potion-base-32M
+    5. Mock                  last resort        deterministic Gaussian
 
 Each leg's probe is a fast GET to ``/v1/models`` (or equivalent). The
 selected backend is cached for the lifetime of the service. ``encode``
 and ``encode_batch`` delegate to the active backend.
+
+``FLEET_EMBEDDING_MODEL`` / ``FLEET_EMBEDDING_DIM`` / ``FLEET_EMBEDDING_SPACE``
+are re-exported here from ``embedding_contract`` for consumers that adopt the
+fleet embedding contract from this module.
 
 Backwards compatibility:
 
@@ -37,8 +42,21 @@ from typing import TYPE_CHECKING, Any
 
 import httpx2 as httpx
 import numpy as np
+from pydantic import SecretStr
 
+from oneiric.adapters.observability.embedding_contract import (
+    FLEET_EMBEDDING_DIM,
+    FLEET_EMBEDDING_MODEL,
+    FLEET_EMBEDDING_SPACE,
+)
 from oneiric.adapters.observability.embedding_settings import EmbeddingSettings
+
+__all__ = [
+    "FLEET_EMBEDDING_DIM",
+    "FLEET_EMBEDDING_MODEL",
+    "FLEET_EMBEDDING_SPACE",
+    "EmbeddingService",
+]
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -67,7 +85,7 @@ class EmbeddingService:
         True
         >>> v = await svc.encode("hello")
         >>> v.shape
-        (768,)
+        (1024,)
     """
 
     def __init__(
@@ -86,10 +104,17 @@ class EmbeddingService:
                 informational only).
         """
         self._settings = settings or EmbeddingSettings()
+        if self._settings.dimension != FLEET_EMBEDDING_DIM:
+            raise ValueError(
+                "EmbeddingService configured width must equal the fleet "
+                f"embedding width {FLEET_EMBEDDING_DIM}; "
+                f"got {self._settings.dimension}"
+            )
         self._model_name = model_name  # retained for back-compat
         self._backend: str = "uninitialized"
         self._backend_dim: int | None = None
         self._client: httpx.AsyncClient | None = None
+        self._openai_adapter: Any | None = None
 
     # ------------------------------------------------------------------
     # Public API
@@ -100,13 +125,18 @@ class EmbeddingService:
 
         Order:
 
-            llama_cpp → minimax → model2vec → mock
+            openai_direct → llama_cpp → minimax → model2vec → mock
 
-        ``initialize`` never raises. If every probe fails (or raises),
-        the service falls back to the deterministic mock backend and
-        ``is_available()`` returns ``False``.
+        If every probe fails (or raises), the service falls back to the
+        deterministic mock backend and ``is_available()`` returns ``False``
+        unless ``mock_fallback`` is disabled, in which case it raises.
         """
+        if self._openai_adapter is not None:
+            await self._openai_adapter.cleanup()
+            self._openai_adapter = None
+
         probe_order = (
+            ("openai_direct", self._probe_openai),
             ("llama_cpp", self._probe_llama_cpp),
             ("minimax", self._probe_minimax),
             ("model2vec", self._probe_model2vec),
@@ -126,6 +156,12 @@ class EmbeddingService:
                     "oneiric.embedding.probe_failed",
                     extra={"backend": name, "error": str(exc)},
                 )
+
+        if not self._settings.mock_fallback:
+            raise RuntimeError(
+                "No embedding backend available and mock_fallback is disabled; "
+                "the semantic chain refuses to start on the mock."
+            )
 
         # Fallback to mock
         self._backend = "mock"
@@ -164,6 +200,9 @@ class EmbeddingService:
                 "EmbeddingService.initialize() must be awaited before encode()"
             )
 
+        if self._backend == "openai_direct":
+            results = await self._encode_openai([text])
+            return results[0]
         if self._backend == "llama_cpp":
             results = await self._encode_llama_cpp([text])
             return results[0]
@@ -192,6 +231,8 @@ class EmbeddingService:
                 "EmbeddingService.initialize() must be awaited before encode_batch()"
             )
 
+        if self._backend == "openai_direct":
+            return await self._encode_openai(list(texts))
         if self._backend == "llama_cpp":
             return await self._encode_llama_cpp(list(texts))
         if self._backend == "minimax":
@@ -273,6 +314,41 @@ class EmbeddingService:
     # ------------------------------------------------------------------
     # Per-backend probes
     # ------------------------------------------------------------------
+
+    async def _probe_openai(self) -> bool:
+        if not self._settings.openai_enabled or not self._settings.openai_api_key:
+            return False
+        try:
+            from oneiric.adapters.embedding.openai import (
+                OpenAIEmbeddingAdapter,
+                OpenAIEmbeddingSettings,
+            )
+        except ImportError:
+            return False
+
+        adapter = OpenAIEmbeddingAdapter(
+            OpenAIEmbeddingSettings(
+                model=self._settings.openai_model,
+                dimensions=self._settings.dimension,
+                api_key=SecretStr(self._settings.openai_api_key),
+                base_url=self._settings.openai_base_url,
+                timeout=float(self._settings.openai_timeout_seconds),
+            )
+        )
+        try:
+            # ``init()`` sends a real reachability probe and raises on failure.
+            await adapter.init()
+        except Exception as exc:
+            await adapter.cleanup()
+            logger.debug(
+                "oneiric.embedding.openai_probe_failed",
+                extra={"error": str(exc)},
+            )
+            return False
+
+        self._openai_adapter = adapter
+        self._backend_dim = adapter.last_dimension() or self._settings.dimension
+        return True
 
     async def _probe_llama_cpp(self) -> bool:
         if not self._settings.llama_cpp_enabled:
@@ -359,6 +435,7 @@ class EmbeddingService:
         url: str,
         model: str,
         texts: list[str],
+        headers: dict[str, str] | None = None,
     ) -> np.ndarray | None:
         """Send a probe encode to determine the backend's vector dimension.
 
@@ -367,13 +444,14 @@ class EmbeddingService:
             url: Full encode endpoint URL.
             model: Model name to request.
             texts: Input list (one probe text is enough).
+            headers: Optional request headers for authenticated endpoints.
 
         Returns:
             The resulting ``np.ndarray`` on success, ``None`` otherwise.
         """
         try:
             payload = {"model": model, "input": texts}
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, json=payload, headers=headers)
             if resp.status_code != 200:
                 return None
             body = resp.json()
@@ -387,6 +465,16 @@ class EmbeddingService:
     # ------------------------------------------------------------------
     # Per-backend encode
     # ------------------------------------------------------------------
+
+    async def _encode_openai(self, texts: list[str]) -> list[np.ndarray]:
+        if self._openai_adapter is None:
+            raise RuntimeError(
+                "openai_direct backend selected without an initialised adapter"
+            )
+        batch = await self._openai_adapter.embed_texts(texts)
+        return [
+            np.asarray(result.embedding, dtype=np.float32) for result in batch.results
+        ]
 
     async def _encode_llama_cpp(self, texts: list[str]) -> list[np.ndarray]:
         url = f"{self._settings.llama_cpp_base_url.rstrip('/')}/v1/embeddings"

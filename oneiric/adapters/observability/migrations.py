@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+
 
 async def create_otel_schema(session) -> None:
+    # FLEET_EMBEDDING_DIM is an integer constant; no user input reaches this DDL.
     await session.execute(
         text(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS otel_traces (
                 id VARCHAR(36) PRIMARY KEY,
                 trace_id VARCHAR(64) UNIQUE NOT NULL,
@@ -18,8 +21,8 @@ async def create_otel_schema(session) -> None:
                 end_time TIMESTAMP,
                 duration_ms INTEGER,
                 status VARCHAR(50) NOT NULL,
-                attributes JSONB NOT NULL DEFAULT '{}',
-                embedding VECTOR(384),
+                attributes JSONB NOT NULL DEFAULT '{{}}',
+                embedding VECTOR({FLEET_EMBEDDING_DIM}),
                 embedding_model VARCHAR(100),
                 embedding_generated_at TIMESTAMP
             )

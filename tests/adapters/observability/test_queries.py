@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 from oneiric.adapters.observability.errors import (
     InvalidSQLError,
     QueryError,
@@ -115,7 +116,7 @@ async def test_find_similar_traces_returns_results(sample_traces_with_embeddings
     query_service = QueryService(session_factory=sample_traces_with_embeddings)
 
     # Use embedding from first trace
-    query_embedding = np.random.rand(384)
+    query_embedding = np.random.rand(FLEET_EMBEDDING_DIM)
 
     results = await query_service.find_similar_traces(
         embedding=query_embedding,
@@ -144,6 +145,23 @@ async def test_find_similar_traces_invalid_dimension(query_service):
     with pytest.raises(InvalidEmbeddingError):
         await query_service.find_similar_traces(
             embedding=bad_embedding, threshold=0.85, limit=10
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_find_similar_traces_rejects_legacy_384_dimension(query_service):
+    """The check uses the fleet width, so the retired 384 width is rejected."""
+    import numpy as np
+
+    from oneiric.adapters.observability.errors import InvalidEmbeddingError
+
+    with pytest.raises(
+        InvalidEmbeddingError,
+        match=rf"expected \({FLEET_EMBEDDING_DIM},\)",
+    ):
+        await query_service.find_similar_traces(
+            embedding=np.zeros(384), threshold=0.85, limit=10
         )
 
 

@@ -7,6 +7,8 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, DateTime, Float, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+
 
 class Base(DeclarativeBase):
     pass
@@ -28,7 +30,9 @@ class TraceModel(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(50), nullable=False)
     attributes: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(
+        Vector(FLEET_EMBEDDING_DIM), nullable=True
+    )
     embedding_model: Mapped[str | None] = mapped_column(
         String(100), nullable=True, default="all-MiniLM-L6-v2"
     )

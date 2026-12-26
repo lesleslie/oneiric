@@ -4,6 +4,10 @@ Defines the per-backend config that ``EmbeddingService`` reads at
 ``initialize()`` time. Each backend has an ``enabled`` flag plus the
 URL/model/timeout fields needed for its probe and encode call.
 
+The configured ``dimension`` is cross-checked against the fleet embedding
+width at construction time: a settings object carrying any other width is
+rejected before a request is ever sent.
+
 Env-var mapping follows oneiric's standard layered config:
     oneiric.embeddings.llama_cpp.base_url
     → ONEIRIC__EMBEDDINGS__LLAMA_CPP__BASE_URL
@@ -11,7 +15,14 @@ Env-var mapping follows oneiric's standard layered config:
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from oneiric.adapters.observability.embedding_contract import (
+    FLEET_EMBEDDING_DIM,
+    FLEET_EMBEDDING_MODEL,
+)
 
 
 class EmbeddingSettings(BaseModel):
@@ -24,10 +35,16 @@ class EmbeddingSettings(BaseModel):
     controls which legs participate.
 
     Attributes:
+        dimension: Output width. Must equal ``FLEET_EMBEDDING_DIM``.
         llama_cpp_enabled: Whether to probe llama.cpp server.
         llama_cpp_base_url: llama-server HTTP root (no trailing /v1).
         llama_cpp_model: Embedding model name to request from llama-server.
         llama_cpp_timeout_seconds: Probe + encode timeout.
+        openai_enabled: Whether to probe the direct OpenAI leg.
+        openai_api_key: OpenAI API key. Absent → the direct leg is skipped.
+        openai_base_url: OpenAI-compatible base URL (includes ``/v1``).
+        openai_model: Model requested on the direct OpenAI leg.
+        openai_timeout_seconds: Direct OpenAI request timeout.
         minimax_enabled: Whether to probe MiniMax (api.minimax.chat).
         minimax_api_key: Bearer token (usually ``${MINIMAX_API_KEY}``).
         minimax_group_id: Group ID query param (usually ``${MINIMAX_GROUP_ID}``).
@@ -43,11 +60,26 @@ class EmbeddingSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    # llama.cpp server (preferred local)
+    # Fleet width contract
+    dimension: int = Field(
+        default=FLEET_EMBEDDING_DIM,
+        ge=64,
+        le=4096,
+        description="Configured output width; must equal FLEET_EMBEDDING_DIM.",
+    )
+
+    # llama.cpp server (local)
     llama_cpp_enabled: bool = True
-    llama_cpp_base_url: str = "http://localhost:8080"
+    llama_cpp_base_url: str = "http://localhost:8081"
     llama_cpp_model: str = "nomic-embed-text"
     llama_cpp_timeout_seconds: int = Field(default=5, ge=1, le=300)
+
+    # Direct OpenAI (fleet index leg)
+    openai_enabled: bool = True
+    openai_api_key: str | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = FLEET_EMBEDDING_MODEL
+    openai_timeout_seconds: int = Field(default=30, ge=1, le=300)
 
     # MiniMax / ZhipuAI (cloud)
     minimax_enabled: bool = True
@@ -64,4 +96,13 @@ class EmbeddingSettings(BaseModel):
 
     # Mock fallback
     mock_fallback: bool = True
-    mock_dimension: int = Field(default=384, ge=1, le=4096)
+    mock_dimension: int = Field(default=FLEET_EMBEDDING_DIM, ge=64, le=4096)
+
+    @model_validator(mode="after")
+    def _require_fleet_width(self) -> Self:
+        if self.dimension != FLEET_EMBEDDING_DIM:
+            raise ValueError(
+                "EmbeddingSettings.dimension must equal the fleet embedding "
+                f"width {FLEET_EMBEDDING_DIM}; got {self.dimension}"
+            )
+        return self

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
+
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 
 
 class SubstrateSettings(BaseSettings):
@@ -104,7 +106,7 @@ class SubstrateSettings(BaseSettings):
         ),
     )
     warm__embedding_dim: int = Field(
-        default=384,
+        default=FLEET_EMBEDDING_DIM,
         ge=64,
         le=4096,
         description=(
@@ -209,7 +211,7 @@ class SubstrateSettings(BaseSettings):
         description="Embedding-model identifier (provider-specific).",
     )
     embedding__dim: int = Field(
-        default=384,
+        default=FLEET_EMBEDDING_DIM,
         ge=64,
         le=4096,
         description=(
@@ -352,3 +354,14 @@ class SubstrateSettings(BaseSettings):
             "auth gate. Set false in shared-tenant deployments."
         ),
     )
+
+    @model_validator(mode="after")
+    def _embedding_dimensions_agree(self) -> Self:
+        if self.embedding__dim != self.warm__embedding_dim:
+            raise ValueError(
+                "embedding__dim must equal warm__embedding_dim so the warm tier "
+                "accepts every vector the embedding tier produces; "
+                f"got embedding__dim={self.embedding__dim}, "
+                f"warm__embedding_dim={self.warm__embedding_dim}"
+            )
+        return self

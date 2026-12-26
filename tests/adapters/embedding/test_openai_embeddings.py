@@ -62,6 +62,66 @@ async def test_openai_prepare_and_extract(monkeypatch: pytest.MonkeyPatch) -> No
     assert results[0].dimensions == 2
 
 
+def test_openai_dimensions_driven_by_capability_not_model_name() -> None:
+    settings = OpenAIEmbeddingSettings(
+        model="cohere/embed-v4",
+        dimensions=1024,
+        native_width=1536,
+        width_parameter="output_dimension",
+    )
+    adapter = OpenAIEmbeddingAdapter(settings)
+    params = adapter._prepare_request_params(["a"], "cohere/embed-v4")
+    assert params["output_dimension"] == 1024
+    assert "dimensions" not in params
+
+
+def test_openai_dimensions_omitted_when_target_width_equals_native() -> None:
+    settings = OpenAIEmbeddingSettings(
+        model="text-embedding-3-large",
+        dimensions=3072,
+        native_width=3072,
+    )
+    adapter = OpenAIEmbeddingAdapter(settings)
+    params = adapter._prepare_request_params(["a"], settings.model)
+    assert "dimensions" not in params
+
+
+def test_openai_leg_refuses_width_its_capability_cannot_request() -> None:
+    with pytest.raises(ValueError, match="server-side truncation"):
+        OpenAIEmbeddingSettings(
+            dimensions=1024,
+            native_width=3072,
+            supports_server_truncation=False,
+            width_parameter=None,
+        )
+
+    with pytest.raises(ValueError, match="server-side truncation"):
+        OpenAIEmbeddingSettings(
+            dimensions=1024, native_width=3072, width_parameter=None
+        )
+
+    with pytest.raises(ValueError, match="exceeds declared native_width"):
+        OpenAIEmbeddingSettings(dimensions=4096, native_width=3072)
+
+
+@pytest.mark.asyncio
+async def test_openai_init_records_last_dimension(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = OpenAIEmbeddingAdapter(OpenAIEmbeddingSettings())
+
+    async def fake_ensure_client() -> FakeClient:
+        return FakeClient("model")
+
+    async def fake_embed_text(text: str, **kwargs: object) -> list[float]:
+        return [0.1, 0.2, 0.3]
+
+    monkeypatch.setattr(adapter, "_ensure_client", fake_ensure_client)
+    monkeypatch.setattr(adapter, "embed_text", fake_embed_text)
+    await adapter.init()
+    assert adapter.last_dimension() == 3
+
+
 @pytest.mark.asyncio
 async def test_openai_embed_texts_batches(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = OpenAIEmbeddingSettings(batch_size=2)
@@ -292,9 +352,7 @@ async def test_openai_embed_texts_exception(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(adapter, "_apply_rate_limit", noop_rate_limit)
 
     with pytest.raises(LifecycleError, match="openai-embedding-failed"):
-        await adapter._embed_texts(
-            ["text"], model="model", batch_size=10
-        )
+        await adapter._embed_texts(["text"], model="model", batch_size=10)
 
 
 # ---------------------------------------------------------------------------

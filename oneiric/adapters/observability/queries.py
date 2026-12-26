@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from structlog.stdlib import BoundLogger
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 from oneiric.adapters.observability.errors import (
     InvalidEmbeddingError,
     InvalidSQLError,
@@ -52,9 +53,10 @@ class QueryService:
     ) -> list[TraceResult]:
         start_time = time.time()
 
-        if embedding.shape != (384,):
+        if embedding.shape != (FLEET_EMBEDDING_DIM,):
             raise InvalidEmbeddingError(
-                f"Invalid embedding dimension: {embedding.shape}, expected (384,)"
+                f"Invalid embedding dimension: {embedding.shape}, "
+                f"expected ({FLEET_EMBEDDING_DIM},)"
             )
 
         async with self._session_factory() as session:

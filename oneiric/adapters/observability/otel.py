@@ -266,7 +266,7 @@ class OTelStorageAdapter(ABC):
         that exceed the similarity threshold.
 
         Args:
-            embedding: 384-dimensional embedding vector for similarity comparison.
+            embedding: Fleet-width embedding vector for similarity comparison.
             threshold: Minimum cosine similarity score (0.0 to 1.0). Defaults to 0.85.
 
         Returns:

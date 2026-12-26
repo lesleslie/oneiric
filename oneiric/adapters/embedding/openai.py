@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import Any, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from oneiric.adapters.metadata import AdapterMetadata
 from oneiric.core.lifecycle import LifecycleError
@@ -25,7 +25,29 @@ class OpenAIEmbeddingSettings(EmbeddingBaseSettings):
     organization: str | None = Field(default=None, description="OpenAI organization ID")
     dimensions: int | None = Field(
         default=None,
-        description="Embedding dimensions (for v3 models)",
+        description="Target output width; None keeps the provider default",
+    )
+    native_width: int | None = Field(
+        default=None,
+        description=(
+            "Declared native output width of the configured model. None means "
+            "unknown, so a target width is requested through ``width_parameter``."
+        ),
+    )
+    supports_server_truncation: bool = Field(
+        default=True,
+        description=(
+            "Whether the endpoint accepts the width parameter to truncate below "
+            "its native width (OpenAI Matryoshka models do)."
+        ),
+    )
+    width_parameter: str | None = Field(
+        default="dimensions",
+        description=(
+            "Request field that selects the output width (per-vendor: "
+            "dimensions, output_dimension, output_dimensionality). None means "
+            "the endpoint cannot set the width."
+        ),
     )
     encoding_format: str = Field(
         default="float",
@@ -37,6 +59,30 @@ class OpenAIEmbeddingSettings(EmbeddingBaseSettings):
 
     model: str = Field(default=EmbeddingModel.TEXT_EMBEDDING_3_SMALL.value)
     batch_size: int = Field(default=100)
+
+    @model_validator(mode="after")
+    def _validate_width_capability(self) -> Self:
+        target = self.dimensions
+        if target is None:
+            return self
+        if target <= 0:
+            raise ValueError("dimensions must be a positive width")
+        native = self.native_width
+        if native is not None and target > native:
+            raise ValueError(
+                f"dimensions {target} exceeds declared native_width {native}"
+            )
+        needs_width_request = native is None or target != native
+        if needs_width_request and (
+            not self.supports_server_truncation or not self.width_parameter
+        ):
+            raise ValueError(
+                f"target width {target} needs server-side truncation via "
+                "width_parameter, but this leg declares "
+                f"supports_server_truncation={self.supports_server_truncation} "
+                f"and width_parameter={self.width_parameter!r}"
+            )
+        return self
 
 
 class OpenAIEmbeddingAdapter(EmbeddingBase):
@@ -63,6 +109,7 @@ class OpenAIEmbeddingAdapter(EmbeddingBase):
         self._settings: OpenAIEmbeddingSettings = settings
         self._client: Any | None = None
         self._last_request_time = 0.0
+        self._last_dimensions: int | None = None
         self._logger = get_logger("adapter.embedding.openai").bind(
             domain="adapter",
             key="embedding",
@@ -76,14 +123,19 @@ class OpenAIEmbeddingAdapter(EmbeddingBase):
             await self._ensure_client()
 
             test_result = await self.embed_text("initialization test")
+            self._last_dimensions = len(test_result)
             self._logger.debug(
-                "openai-embedding-test-success", dimensions=len(test_result)
+                "openai-embedding-test-success", dimensions=self._last_dimensions
             )
 
             self._logger.info("openai-embedding-adapter-init-success")
         except Exception as exc:
             self._logger.error("openai-embedding-adapter-init-failed", error=str(exc))
             raise LifecycleError(f"openai-embedding-init-failed: {exc}") from exc
+
+    def last_dimension(self) -> int | None:
+        """Width of the vector returned by the most recent ``init()`` probe."""
+        return self._last_dimensions
 
     async def _ensure_client(self) -> Any:
         if self._client is None:
@@ -203,6 +255,29 @@ class OpenAIEmbeddingAdapter(EmbeddingBase):
 
         return results, tokens
 
+    def _width_request_field(self) -> str | None:
+        """Return the request field that sets the target width, if needed.
+
+        The request is driven only by the declared capability on this leg —
+        ``native_width``, ``supports_server_truncation`` and
+        ``width_parameter`` — never by the model's name.
+        """
+        target = self._settings.dimensions
+        if target is None:
+            return None
+        native = self._settings.native_width
+        if native is not None and target == native:
+            return None
+        if (
+            not self._settings.supports_server_truncation
+            or not self._settings.width_parameter
+        ):
+            raise LifecycleError(
+                f"openai-embedding-width-unsupported: target width {target} "
+                f"(native_width={native}) cannot be requested from this leg"
+            )
+        return self._settings.width_parameter
+
     def _prepare_request_params(
         self,
         batch_texts: list[str],
@@ -214,8 +289,9 @@ class OpenAIEmbeddingAdapter(EmbeddingBase):
             "encoding_format": self._settings.encoding_format,
         }
 
-        if self._settings.dimensions and model.startswith("text-embedding-3"):
-            request_params["dimensions"] = self._settings.dimensions
+        width_field = self._width_request_field()
+        if width_field is not None:
+            request_params[width_field] = self._settings.dimensions
 
         return request_params
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+
 
 class OTelStorageSettings(BaseSettings):
     """pgvector-backed OTLP **storage** settings.
@@ -33,7 +35,10 @@ class OTelStorageSettings(BaseSettings):
         default="all-MiniLM-L6-v2", description="HuggingFace sentence transformer model"
     )
     embedding_dimension: int = Field(
-        default=384, ge=128, le=1024, description="Vector embedding dimension"
+        default=FLEET_EMBEDDING_DIM,
+        ge=128,
+        le=4096,
+        description="Vector embedding dimension",
     )
     cache_size: int = Field(
         default=1000,

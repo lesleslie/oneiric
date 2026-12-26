@@ -4,6 +4,7 @@ import os
 
 import pytest
 
+from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 from oneiric.core.config import OneiricSettings, load_settings
 from oneiric.core.substrate_settings import SubstrateSettings
 
@@ -33,7 +34,7 @@ def test_substrate_settings_default_construction() -> None:
     assert s.substrate.warm__pg_url.startswith("postgresql+psycopg://")
     assert s.substrate.warm__pg_pool_size == 8
     assert s.substrate.warm__schema_namespace == "akosha"
-    assert s.substrate.warm__embedding_dim == 384
+    assert s.substrate.warm__embedding_dim == FLEET_EMBEDDING_DIM
     assert s.substrate.warm__distance_metric == "cosine"
     assert s.substrate.warm__hnsw_m == 16
     assert s.substrate.warm__hnsw_ef_construction == 200
@@ -47,7 +48,7 @@ def test_substrate_settings_default_construction() -> None:
     assert s.substrate.cold__retention_days == 365
     assert s.substrate.embedding__backend == "llama_server"
     assert s.substrate.embedding__model == "nomic-embed-text"
-    assert s.substrate.embedding__dim == 384
+    assert s.substrate.embedding__dim == FLEET_EMBEDDING_DIM
     assert s.substrate.embedding__normalize is True
     assert s.substrate.embedding__batch_size == 32
     assert s.substrate.embedding__timeout_seconds == 30.0
@@ -152,6 +153,17 @@ def test_substrate_settings_standalone_construction() -> None:
     s = SubstrateSettings()
     assert s.cache__max_entries == 10000
     assert s.auth__enabled is False
+
+
+def test_substrate_embedding_dimensions_must_agree() -> None:
+    """The warm tier and embedding tier must declare the same width."""
+    with pytest.raises(ValueError, match="embedding__dim must equal"):
+        SubstrateSettings(embedding__dim=1024, warm__embedding_dim=768)
+
+    # A non-default width is allowed as long as both sides agree.
+    custom = SubstrateSettings(embedding__dim=1536, warm__embedding_dim=1536)
+    assert custom.embedding__dim == 1536
+    assert custom.warm__embedding_dim == 1536
 
 
 def test_substrate_settings_invalid_backend_rejected() -> None:

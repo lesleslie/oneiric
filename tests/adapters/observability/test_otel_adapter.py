@@ -297,7 +297,9 @@ async def test_store_trace_with_embedding(otel_adapter):
 
     assert stored_trace is not None
     assert stored_trace.embedding is not None
-    assert len(stored_trace.embedding) == 384
+    from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+
+    assert len(stored_trace.embedding) == FLEET_EMBEDDING_DIM
 
 
 @pytest.mark.integration

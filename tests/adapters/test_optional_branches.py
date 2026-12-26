@@ -101,9 +101,14 @@ async def test_embedding_service_branches(monkeypatch) -> None:
         int,
     )
     # Mock fallback is L2-normalized at the configured dimension.
-    assert len(service._generate_fallback_embedding("x")) == 384
+    from oneiric.adapters.observability.embeddings import FLEET_EMBEDDING_DIM
 
-    assert abs(float(np.linalg.norm(service._generate_fallback_embedding("x"))) - 1.0) < 1e-5
+    assert len(service._generate_fallback_embedding("x")) == FLEET_EMBEDDING_DIM
+
+    assert (
+        abs(float(np.linalg.norm(service._generate_fallback_embedding("x"))) - 1.0)
+        < 1e-5
+    )
 
     # When ``encode`` raises, ``embed_trace`` must fall back to the
     # deterministic mock rather than propagating the error.
@@ -112,7 +117,7 @@ async def test_embedding_service_branches(monkeypatch) -> None:
 
     monkeypatch.setattr(service, "encode", boom)
     fallback = await service.embed_trace({"trace_id": "trace-1"})
-    assert len(fallback) == 384
+    assert len(fallback) == FLEET_EMBEDDING_DIM
 
 
 @pytest.mark.asyncio

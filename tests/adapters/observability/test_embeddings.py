@@ -15,7 +15,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from oneiric.adapters.observability.embeddings import EmbeddingService
+from oneiric.adapters.observability.embeddings import (
+    FLEET_EMBEDDING_DIM,
+    EmbeddingService,
+)
 
 
 @pytest.fixture
@@ -48,7 +51,9 @@ def test_text_construction_success(embedding_service: EmbeddingService) -> None:
     assert "http.status_code=500" in text
 
 
-def test_text_construction_empty_attributes(embedding_service: EmbeddingService) -> None:
+def test_text_construction_empty_attributes(
+    embedding_service: EmbeddingService,
+) -> None:
     """Test building text with no attributes."""
     trace = {
         "service": "test",
@@ -105,7 +110,7 @@ def test_fallback_embedding_dimension(embedding_service: EmbeddingService) -> No
     """Test fallback embedding has correct dimension."""
     embedding = embedding_service._generate_fallback_embedding("any-id")
 
-    assert embedding.shape == (384,)
+    assert embedding.shape == (FLEET_EMBEDDING_DIM,)
     assert embedding.dtype == np.float32
 
 
