@@ -5,6 +5,11 @@ Defines the per-backend config that ``EmbeddingService`` reads at
 URL/model/timeout fields needed for its probe and encode call. Setting
 ``backend`` restricts the chain to that single leg.
 
+The chain holds semantic legs only (``openai_direct``, ``llama_cpp``,
+``minimax``). There is no offline model2vec leg and no mock fallback: when
+no leg answers, ``EmbeddingService.initialize()`` raises rather than
+landing on a vector space that means nothing.
+
 The configured ``dimension`` is cross-checked against the fleet embedding
 width at construction time: a settings object carrying any other width is
 rejected before a request is ever sent.
@@ -22,9 +27,14 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from oneiric.adapters.embedding.openai_compatible import (
+    DEFAULT_OPENAI_BASE_URL,
+    OpenAICompatibleBackend,
+    OpenAICompatibleLegConfig,
+)
 from oneiric.adapters.observability.embedding_contract import (
     FLEET_EMBEDDING_DIM,
     FLEET_EMBEDDING_MODEL,
@@ -54,25 +64,30 @@ class EmbeddingSettings(BaseSettings):
         batch_size: Maximum texts per encode request.
         backend: Restrict the chain to one leg; ``None`` probes the chain.
         llama_cpp_enabled: Whether to probe llama.cpp server.
-        llama_cpp_base_url: llama-server HTTP root (no trailing /v1).
+        llama_cpp_base_url: llama-server bare root (the leg appends ``/v1``).
         llama_cpp_model: Embedding model name to request from llama-server.
+        llama_cpp_api_key: Optional Bearer credential for llama-server.
         llama_cpp_timeout_seconds: Probe + encode timeout.
-        openai_enabled: Whether to probe the direct OpenAI leg.
-        openai_api_key: OpenAI API key. Absent → the direct leg is skipped.
-        openai_base_url: OpenAI-compatible base URL (includes ``/v1``).
-        openai_model: Model requested on the direct OpenAI leg.
-        openai_timeout_seconds: Direct OpenAI request timeout.
+        openai_enabled: Whether to probe the OpenAI-compatible leg.
+        openai_api_key: OpenAI-compatible API key. Absent → the leg is skipped.
+        openai_base_url: OpenAI-compatible SDK base URL (includes ``/v1``).
+        openai_model: Model requested on the OpenAI-compatible leg.
+        openai_timeout_seconds: OpenAI-compatible request timeout.
+        openai_native_width: Declared native output width of the configured
+            model. ``None`` means unknown, so the target width is requested
+            through ``openai_width_parameter``.
+        openai_supports_server_truncation: Whether the endpoint accepts its
+            width parameter to truncate below its native width.
+        openai_width_parameter: Request field that selects the output width
+            (per-vendor: ``dimensions``, ``output_dimension``,
+            ``output_dimensionality``); ``None`` means the endpoint cannot set
+            the width.
         minimax_enabled: Whether to probe MiniMax (api.minimax.chat).
         minimax_api_key: Bearer token (usually ``${MINIMAX_API_KEY}``).
         minimax_group_id: Group ID query param (usually ``${MINIMAX_GROUP_ID}``).
         minimax_base_url: MiniMax HTTP root (default ``https://api.minimax.chat/v1``).
         minimax_model: MiniMax embedding model (default ``embo-01``).
         minimax_timeout_seconds: Probe + encode timeout.
-        model2vec_enabled: Whether to attempt model2vec (pure-numpy).
-        model2vec_model_name: HuggingFace model id (default ``minishlab/potion-base-32M``).
-        model2vec_cache_dir: Local directory to cache the model.
-        mock_fallback: Whether to allow mock fallback as last resort.
-        mock_dimension: Vector dimension for the mock fallback.
     """
 
     model_config = SettingsConfigDict(
@@ -103,24 +118,27 @@ class EmbeddingSettings(BaseSettings):
     backend: EmbeddingBackend | None = Field(
         default=None,
         description=(
-            "Restrict the chain to a single leg. None probes the full chain "
-            "in order. ``mock`` selects the deterministic fallback without "
-            "probing any leg."
+            "Restrict the chain to a single semantic leg. None probes the "
+            "full chain in order."
         ),
     )
 
-    # llama.cpp server (local)
+    # llama.cpp server (local, bare-root convention)
     llama_cpp_enabled: bool = True
     llama_cpp_base_url: str = "http://localhost:8081"
     llama_cpp_model: str = "nomic-embed-text"
+    llama_cpp_api_key: str | None = None
     llama_cpp_timeout_seconds: float = Field(default=5, gt=0, le=300)
 
-    # Direct OpenAI (fleet index leg)
+    # OpenAI-compatible endpoint (fleet index leg, SDK convention includes /v1)
     openai_enabled: bool = True
     openai_api_key: str | None = None
-    openai_base_url: str = "https://api.openai.com/v1"
+    openai_base_url: str = DEFAULT_OPENAI_BASE_URL
     openai_model: str = FLEET_EMBEDDING_MODEL
     openai_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    openai_native_width: int | None = None
+    openai_supports_server_truncation: bool = True
+    openai_width_parameter: str | None = "dimensions"
 
     # MiniMax / ZhipuAI (cloud)
     minimax_enabled: bool = True
@@ -130,15 +148,6 @@ class EmbeddingSettings(BaseSettings):
     minimax_model: str = "embo-01"
     minimax_timeout_seconds: float = Field(default=30, gt=0, le=300)
 
-    # Model2Vec (pure-numpy offline)
-    model2vec_enabled: bool = True
-    model2vec_model_name: str = "minishlab/potion-base-32M"
-    model2vec_cache_dir: str | None = None
-
-    # Mock fallback
-    mock_fallback: bool = True
-    mock_dimension: int = Field(default=FLEET_EMBEDDING_DIM, ge=64, le=4096)
-
     @model_validator(mode="after")
     def _require_fleet_width(self) -> Self:
         if self.dimension != FLEET_EMBEDDING_DIM:
@@ -147,6 +156,53 @@ class EmbeddingSettings(BaseSettings):
                 f"width {FLEET_EMBEDDING_DIM}; got {self.dimension}"
             )
         return self
+
+    def openai_compatible_config(
+        self,
+        backend: OpenAICompatibleBackend,
+    ) -> OpenAICompatibleLegConfig:
+        """Build the generic OpenAI-compatible leg config for ``backend``.
+
+        Both OpenAI-compatible legs are one leg type over
+        ``(base_url, model, dimensions, auth)``; only the deliberate base-URL
+        convention differs:
+
+        - ``openai_direct`` uses the SDK convention: ``base_url`` includes
+          ``/v1`` (e.g. ``https://api.openai.com/v1``) and the endpoint is
+          ``{base_url}/embeddings``.
+        - ``llama_cpp`` uses the llama.cpp bare-root convention: ``base_url``
+          is ``http://localhost:8081`` and the leg appends ``/v1``. llama.cpp
+          rejects unknown body fields, so ``dimensions`` is never requested
+          on this leg.
+        """
+        if backend == "openai_direct":
+            return OpenAICompatibleLegConfig(
+                base_url=self.openai_base_url,
+                model=self.openai_model,
+                dimensions=self.dimension,
+                api_key=(
+                    SecretStr(self.openai_api_key) if self.openai_api_key else None
+                ),
+                native_width=self.openai_native_width,
+                supports_server_truncation=self.openai_supports_server_truncation,
+                width_parameter=self.openai_width_parameter,
+                base_url_convention="sdk",
+            )
+        if backend == "llama_cpp":
+            return OpenAICompatibleLegConfig(
+                base_url=self.llama_cpp_base_url,
+                model=self.llama_cpp_model,
+                dimensions=None,
+                api_key=(
+                    SecretStr(self.llama_cpp_api_key)
+                    if self.llama_cpp_api_key
+                    else None
+                ),
+                base_url_convention="bare_root",
+            )
+        raise ValueError(
+            f"backend {backend!r} is not an OpenAI-compatible embedding leg"
+        )
 
     @classmethod
     def from_env(cls) -> Self:
@@ -174,22 +230,21 @@ class EmbeddingSettings(BaseSettings):
 
         - ``embedding__backend`` → :attr:`backend`
         - ``embedding__model`` → the selected leg's model field
-        - ``embedding__dim`` → :attr:`dimension` and :attr:`mock_dimension`
+        - ``embedding__dim`` → :attr:`dimension`
         - ``embedding__normalize`` → :attr:`normalize`
         - ``embedding__batch_size`` → :attr:`batch_size`
         - ``embedding__timeout_seconds`` → the selected leg's timeout
-        - ``embedding__endpoint_url`` → the selected HTTP leg's base URL
+        - ``embedding__endpoint_url`` → the selected leg's base URL
 
-        The offline ``model2vec`` leg has no timeout or endpoint; ``mock``
-        accepts none of model, timeout or endpoint. A width other than the
-        fleet width is rejected by the model validator.
+        Every leg in the chain is an HTTP OpenAI-compatible endpoint, so each
+        accepts model, timeout and endpoint. A width other than the fleet
+        width is rejected by the model validator.
         """
         backend = substrate.embedding__backend
         width = substrate.embedding__dim
         overrides: dict[str, Any] = {
             "backend": backend,
             "dimension": width,
-            "mock_dimension": width,
             "normalize": substrate.embedding__normalize,
             "batch_size": substrate.embedding__batch_size,
         }
@@ -211,6 +266,4 @@ class EmbeddingSettings(BaseSettings):
             overrides["minimax_timeout_seconds"] = timeout
             if endpoint is not None:
                 overrides["minimax_base_url"] = endpoint
-        elif backend == "model2vec":
-            overrides["model2vec_model_name"] = model
         return cls(**overrides)

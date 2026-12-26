@@ -167,11 +167,11 @@ def test_substrate_embedding_dimensions_must_agree() -> None:
 
 
 def test_substrate_embedding_backend_vocabulary_matches_chain_legs() -> None:
-    """``embedding__backend`` names the legs EmbeddingService can select."""
-    for leg in ("openai_direct", "llama_cpp", "minimax", "model2vec", "mock"):
+    """``embedding__backend`` names the semantic legs EmbeddingService can select."""
+    for leg in ("openai_direct", "llama_cpp", "minimax"):
         assert SubstrateSettings(embedding__backend=leg).embedding__backend == leg
 
-    for retired in ("llama_server", "openai", "fastembed"):
+    for retired in ("llama_server", "openai", "fastembed", "model2vec", "mock"):
         with pytest.raises(ValueError):
             SubstrateSettings(embedding__backend=retired)
 
@@ -185,8 +185,8 @@ def test_substrate_env_var_embedding_backend(
     assert s.substrate.embedding__backend == "openai_direct"
 
 
-def test_substrate_embedding_endpoint_requires_http_leg() -> None:
-    """``embedding__endpoint_url`` is rejected for offline legs."""
+def test_substrate_embedding_endpoint_applies_to_every_leg() -> None:
+    """Every remaining leg is HTTP, so ``embedding__endpoint_url`` applies to all."""
     for leg in ("openai_direct", "llama_cpp", "minimax"):
         s = SubstrateSettings(
             embedding__backend=leg,
@@ -194,10 +194,10 @@ def test_substrate_embedding_endpoint_requires_http_leg() -> None:
         )
         assert s.embedding__endpoint_url == "http://127.0.0.1:9999"
 
-    for leg in ("model2vec", "mock"):
-        with pytest.raises(ValueError, match="embedding__endpoint_url"):
+    for removed in ("model2vec", "mock"):
+        with pytest.raises(ValueError):
             SubstrateSettings(
-                embedding__backend=leg,
+                embedding__backend=removed,
                 embedding__endpoint_url="http://127.0.0.1:9999",
             )
 

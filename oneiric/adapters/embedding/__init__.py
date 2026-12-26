@@ -26,6 +26,8 @@ __all__ = [
     "EmbeddingResult",
     "EmbeddingUtils",
     "EmbeddingVector",
+    "OpenAICompatibleHTTPLeg",
+    "OpenAICompatibleLegConfig",
     "OpenAIEmbeddingAdapter",
     "OpenAIEmbeddingSettings",
     "PoolingStrategy",
@@ -49,6 +51,10 @@ if TYPE_CHECKING:
     from oneiric.adapters.embedding.openai import (
         OpenAIEmbeddingAdapter,
         OpenAIEmbeddingSettings,
+    )
+    from oneiric.adapters.embedding.openai_compatible import (
+        OpenAICompatibleHTTPLeg,
+        OpenAICompatibleLegConfig,
     )
 
 
@@ -84,6 +90,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "EmbeddingVector": (
         "oneiric.adapters.embedding.embedding_interface",
         "EmbeddingVector",
+    ),
+    "OpenAICompatibleHTTPLeg": (
+        "oneiric.adapters.embedding.openai_compatible",
+        "OpenAICompatibleHTTPLeg",
+    ),
+    "OpenAICompatibleLegConfig": (
+        "oneiric.adapters.embedding.openai_compatible",
+        "OpenAICompatibleLegConfig",
     ),
     "OpenAIEmbeddingAdapter": (
         "oneiric.adapters.embedding.openai",

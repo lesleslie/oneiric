@@ -69,6 +69,8 @@ class OTelStorageAdapter(ABC):
             async with self._session_factory() as session:
                 await create_ivfflat_index_if_ready(session)
 
+            await self._embedding_service.initialize()
+
             self._flush_task = asyncio.create_task(self._flush_buffer_periodically())
 
             self._query_service = QueryService(session_factory=self._session_factory)

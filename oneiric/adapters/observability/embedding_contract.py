@@ -12,15 +12,16 @@ from __future__ import annotations
 from typing import Literal
 
 #: Leg names shared by ``SubstrateSettings.embedding__backend`` and
-#: ``EmbeddingSettings.backend``. They are the legs ``EmbeddingService`` can
-#: actually select; there is no ``fastembed`` leg and the local llama.cpp leg
-#: is named ``llama_cpp``.
+#: ``EmbeddingSettings.backend``. They are the semantic legs
+#: ``EmbeddingService`` can select; there is no ``fastembed`` leg and the
+#: local llama.cpp leg is named ``llama_cpp``. The offline ``model2vec`` leg
+#: and the deterministic ``mock`` fallback are not part of the chain: a
+#: different model is a different vector space, not a failover, and a mock
+#: vector is not semantic.
 type EmbeddingBackend = Literal[
     "openai_direct",
     "llama_cpp",
     "minimax",
-    "model2vec",
-    "mock",
 ]
 
 #: Fleet index embedding model. ``text-embedding-3-large`` is natively 3072

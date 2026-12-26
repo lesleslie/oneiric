@@ -19,6 +19,11 @@ from .embedding_interface import (
     EmbeddingResult,
     EmbeddingUtils,
 )
+from .openai_compatible import (
+    DEFAULT_OPENAI_BASE_URL,
+    OpenAICompatibleLegConfig,
+    validate_width_capability,
+)
 
 
 class OpenAIEmbeddingSettings(EmbeddingBaseSettings):
@@ -62,27 +67,31 @@ class OpenAIEmbeddingSettings(EmbeddingBaseSettings):
 
     @model_validator(mode="after")
     def _validate_width_capability(self) -> Self:
-        target = self.dimensions
-        if target is None:
-            return self
-        if target <= 0:
-            raise ValueError("dimensions must be a positive width")
-        native = self.native_width
-        if native is not None and target > native:
-            raise ValueError(
-                f"dimensions {target} exceeds declared native_width {native}"
-            )
-        needs_width_request = native is None or target != native
-        if needs_width_request and (
-            not self.supports_server_truncation or not self.width_parameter
-        ):
-            raise ValueError(
-                f"target width {target} needs server-side truncation via "
-                "width_parameter, but this leg declares "
-                f"supports_server_truncation={self.supports_server_truncation} "
-                f"and width_parameter={self.width_parameter!r}"
-            )
+        validate_width_capability(
+            dimensions=self.dimensions,
+            native_width=self.native_width,
+            supports_server_truncation=self.supports_server_truncation,
+            width_parameter=self.width_parameter,
+        )
         return self
+
+    def leg_config(self, model: str | None = None) -> OpenAICompatibleLegConfig:
+        """Return the shared OpenAI-compatible leg config for this adapter.
+
+        The SDK adapter always uses the SDK base-URL convention: ``base_url``
+        includes ``/v1`` and the SDK appends ``/embeddings``.
+        """
+        return OpenAICompatibleLegConfig(
+            base_url=self.base_url or DEFAULT_OPENAI_BASE_URL,
+            model=model or self.model,
+            dimensions=self.dimensions,
+            api_key=self.api_key,
+            native_width=self.native_width,
+            supports_server_truncation=self.supports_server_truncation,
+            width_parameter=self.width_parameter,
+            base_url_convention="sdk",
+            encoding_format=self.encoding_format,
+        )
 
 
 class OpenAIEmbeddingAdapter(EmbeddingBase):
@@ -262,38 +271,20 @@ class OpenAIEmbeddingAdapter(EmbeddingBase):
         ``native_width``, ``supports_server_truncation`` and
         ``width_parameter`` — never by the model's name.
         """
-        target = self._settings.dimensions
-        if target is None:
-            return None
-        native = self._settings.native_width
-        if native is not None and target == native:
-            return None
-        if (
-            not self._settings.supports_server_truncation
-            or not self._settings.width_parameter
-        ):
-            raise LifecycleError(
-                f"openai-embedding-width-unsupported: target width {target} "
-                f"(native_width={native}) cannot be requested from this leg"
-            )
-        return self._settings.width_parameter
+        try:
+            return self._settings.leg_config().width_request_field()
+        except ValueError as exc:
+            raise LifecycleError(f"openai-embedding-width-unsupported: {exc}") from exc
 
     def _prepare_request_params(
         self,
         batch_texts: list[str],
         model: str,
     ) -> dict[str, Any]:
-        request_params: dict[str, Any] = {
-            "input": batch_texts,
-            "model": model,
-            "encoding_format": self._settings.encoding_format,
-        }
-
-        width_field = self._width_request_field()
-        if width_field is not None:
-            request_params[width_field] = self._settings.dimensions
-
-        return request_params
+        try:
+            return self._settings.leg_config(model=model).request_body(batch_texts)
+        except ValueError as exc:
+            raise LifecycleError(f"openai-embedding-width-unsupported: {exc}") from exc
 
     def _extract_embedding_results(
         self,

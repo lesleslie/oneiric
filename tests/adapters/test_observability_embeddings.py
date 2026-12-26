@@ -7,8 +7,10 @@ callers depend on:
 
 - ``_build_text_from_trace`` — still part of the public surface
 - ``_generate_cache_key`` — still used by ``embed_trace``
-- ``_generate_fallback_embedding`` — the deterministic mock fallback
 - ``embed_trace`` — the high-level API callers use
+
+The semantic chain has no mock fallback: when no leg answers,
+``initialize()`` raises and ``embed_trace`` propagates encode failures.
 
 Tests for the removed sentence-transformers internals (``_load_model``,
 ``_generate_embedding``, ``_embed_cached``) were deleted when the
@@ -124,64 +126,30 @@ def test_generate_cache_key_consistent() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tests — _generate_fallback_embedding (mock fallback)
-#
-# Note: the new mock uses numpy.random.standard_normal (Gaussian) seeded
-# from the trace_id's SHA-256, so values are centered around 0 (not in
-# [0,1] as the old byte-shuffling version was). The test asserts the
-# new contract: L2-normalized, deterministic, variable per id.
-# ---------------------------------------------------------------------------
-
-
-def test_generate_fallback_embedding_shape() -> None:
-    svc = EmbeddingService()
-    emb = svc._generate_fallback_embedding("trace-abc")
-    assert isinstance(emb, np.ndarray)
-    assert emb.shape == (FLEET_EMBEDDING_DIM,)
-    # L2-normalized
-    assert abs(float(np.linalg.norm(emb)) - 1.0) < 1e-5
-
-
-def test_generate_fallback_embedding_deterministic() -> None:
-    svc = EmbeddingService()
-    e1 = svc._generate_fallback_embedding("same-id")
-    e2 = svc._generate_fallback_embedding("same-id")
-    assert np.array_equal(e1, e2)
-
-
-def test_generate_fallback_embedding_differs_by_id() -> None:
-    svc = EmbeddingService()
-    e1 = svc._generate_fallback_embedding("id-a")
-    e2 = svc._generate_fallback_embedding("id-b")
-    assert not np.array_equal(e1, e2)
-
-
-# ---------------------------------------------------------------------------
 # Tests — embed_trace public API
 #
-# These rely on the chain auto-falling back to mock (no real backend
-# configured). They verify that ``embed_trace`` keeps the same
-# outward contract (returns np.ndarray, handles missing trace_id).
+# There is no mock fallback. An uninitialised service raises, and a real
+# backend keeps the outward contract (returns np.ndarray, handles missing
+# trace_id).
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_embed_trace_returns_ndarray_when_no_backend_available() -> None:
-    """Without ``await initialize()`` the chain is uninitialised.
-
-    The test asserts that ``embed_trace`` still returns a valid ndarray
-    (the mock fallback) so the legacy trace-ingestion call sites don't
-    break when the chain hasn't been awaited yet.
-    """
+async def test_embed_trace_uninitialized_raises_runtime_error() -> None:
+    """Without ``await initialize()`` the service refuses to encode."""
     svc = EmbeddingService()
-    result = await svc.embed_trace({"trace_id": "fallback-trace"})
-    assert isinstance(result, np.ndarray)
-    assert result.shape == (FLEET_EMBEDDING_DIM,)
+    with pytest.raises(RuntimeError, match="initialize"):
+        await svc.embed_trace({"trace_id": "uninitialized-trace"})
 
 
 @pytest.mark.asyncio
-async def test_embed_trace_handles_missing_trace_id() -> None:
+async def test_embed_trace_handles_missing_trace_id(monkeypatch) -> None:
+    async def fake_encode(self, texts: list[str]) -> list[np.ndarray]:
+        return [np.zeros(FLEET_EMBEDDING_DIM, dtype=np.float32) for _ in texts]
+
+    monkeypatch.setattr(EmbeddingService, "_encode_llama_cpp", fake_encode)
     svc = EmbeddingService()
+    svc._backend = "llama_cpp"
     result = await svc.embed_trace({})  # no trace_id key
     assert result.shape == (FLEET_EMBEDDING_DIM,)
 
@@ -387,68 +355,6 @@ async def test_probe_minimax_transport_error(monkeypatch) -> None:
 
 
 # ---------------------------------------------------------------------------
-# _probe_model2vec
-# ---------------------------------------------------------------------------
-
-
-async def test_probe_model2vec_disabled_returns_false() -> None:
-    svc = EmbeddingService(settings=EmbeddingSettings(model2vec_enabled=False))
-    assert await svc._probe_model2vec() is False
-
-
-async def test_probe_model2vec_import_error_returns_false(monkeypatch) -> None:
-    """If model2vec is not importable, probe returns False gracefully."""
-    import sys
-
-    # Hide the model2vec module so the ImportError branch fires
-    monkeypatch.setitem(sys.modules, "model2vec", None)
-    svc = EmbeddingService()
-    assert await svc._probe_model2vec() is False
-
-
-async def test_probe_model2vec_success_caches_model(monkeypatch) -> None:
-    """When StaticModel loads and encodes, the model is cached on the service."""
-    import sys
-    import types
-
-    fake_model = types.SimpleNamespace()
-    fake_model.encode = lambda texts: np.zeros((len(texts), 16), dtype=np.float32)
-
-    class FakeStaticModel:
-        @classmethod
-        def from_pretrained(cls, _name: str):
-            return fake_model
-
-    fake_module = types.ModuleType("model2vec")
-    fake_module.StaticModel = FakeStaticModel
-    monkeypatch.setitem(sys.modules, "model2vec", fake_module)
-
-    svc = EmbeddingService()
-    assert await svc._probe_model2vec() is True
-    assert svc._backend_dim == 16
-    # Model is cached for subsequent encode calls
-    assert getattr(svc, "_model2vec_model", None) is fake_model
-
-
-async def test_probe_model2vec_load_failure_returns_false(monkeypatch) -> None:
-    """If StaticModel.from_pretrained raises (e.g. bad model id), probe returns False."""
-    import sys
-    import types
-
-    class FailingStaticModel:
-        @classmethod
-        def from_pretrained(cls, _name: str):
-            raise RuntimeError("model download failed")
-
-    fake_module = types.ModuleType("model2vec")
-    fake_module.StaticModel = FailingStaticModel
-    monkeypatch.setitem(sys.modules, "model2vec", fake_module)
-
-    svc = EmbeddingService()
-    assert await svc._probe_model2vec() is False
-
-
-# ---------------------------------------------------------------------------
 # _probe_encode_via
 # ---------------------------------------------------------------------------
 
@@ -517,7 +423,7 @@ async def test_probe_encode_via_missing_embedding_key_returns_none(monkeypatch) 
 
 
 # ---------------------------------------------------------------------------
-# _encode_llama_cpp / _encode_minimax / _encode_model2vec
+# _encode_llama_cpp / _encode_minimax / unknown backend
 # ---------------------------------------------------------------------------
 
 
@@ -567,64 +473,12 @@ async def test_encode_minimax_sends_auth_and_group(monkeypatch) -> None:
     assert results[1].shape == (3,)
 
 
-async def test_encode_model2vec_uses_cached_model(monkeypatch) -> None:
-    """If _model2vec_model is already set, _encode_model2vec does not reload."""
-    import types
-
-    fake_model = types.SimpleNamespace()
-    fake_model.encode = lambda texts: np.array(
-        [[0.1, 0.2] for _ in texts], dtype=np.float32
-    )
+async def test_encode_unknown_backend_raises() -> None:
+    """An unexpected backend name fails loudly instead of returning a mock vector."""
     svc = EmbeddingService()
-    svc._model2vec_model = fake_model  # pre-cached
-
-    # Stub StaticModel.from_pretrained to detect reload attempts
-    import sys
-
-    reload_calls: list[str] = []
-
-    class TrackingStaticModel:
-        @classmethod
-        def from_pretrained(cls, name: str) -> object:
-            reload_calls.append(name)
-            return fake_model
-
-    monkeypatch.setitem(
-        sys.modules, "model2vec", types.SimpleNamespace(StaticModel=TrackingStaticModel)
-    )
-
-    results = svc._encode_model2vec(["hello", "world"])
-    assert len(results) == 2
-    assert all(r.shape == (2,) for r in results)
-    assert reload_calls == []  # no reload — used cached model
-
-
-async def test_encode_model2vec_lazy_loads_when_not_cached(monkeypatch) -> None:
-    """If no cached model, _encode_model2vec loads via StaticModel.from_pretrained."""
-    import sys
-    import types
-
-    fake_model = types.SimpleNamespace()
-    fake_model.encode = lambda texts: np.array(
-        [[0.5, 0.6, 0.7] for _ in texts], dtype=np.float32
-    )
-
-    class FakeStaticModel:
-        @classmethod
-        def from_pretrained(cls, name: str) -> object:
-            return fake_model
-
-    monkeypatch.setitem(
-        sys.modules, "model2vec", types.SimpleNamespace(StaticModel=FakeStaticModel)
-    )
-
-    svc = EmbeddingService()
-    assert not hasattr(svc, "_model2vec_model") or svc._model2vec_model is None
-    results = svc._encode_model2vec(["text"])
-    assert len(results) == 1
-    assert results[0].shape == (3,)
-    # Model is now cached for next call
-    assert getattr(svc, "_model2vec_model", None) is fake_model
+    svc._backend = "something-else"
+    with pytest.raises(RuntimeError, match="Unknown embedding backend"):
+        await svc._encode_chunk(["hello"])
 
 
 # ---------------------------------------------------------------------------
@@ -633,10 +487,10 @@ async def test_encode_model2vec_lazy_loads_when_not_cached(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_initialize_falls_back_to_mock_when_all_probes_fail(
+async def test_initialize_raises_when_all_probes_fail(
     monkeypatch,
 ) -> None:
-    """All probes fail → backend='mock', is_available()=False."""
+    """All probes fail → LifecycleError, service stays uninitialized."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("nothing reachable")
@@ -646,11 +500,11 @@ async def test_initialize_falls_back_to_mock_when_all_probes_fail(
         settings=EmbeddingSettings(
             llama_cpp_enabled=True,
             minimax_enabled=False,  # skip so we don't need api_key/group_id
-            model2vec_enabled=False,
         )
     )
-    await svc.initialize()
-    assert svc.backend_name() == "mock"
+    with pytest.raises(RuntimeError, match="No semantic embedding backend"):
+        await svc.initialize()
+    assert svc.backend_name() == "uninitialized"
     assert svc.is_available() is False
 
 
@@ -667,44 +521,34 @@ async def test_initialize_selects_llama_cpp_when_first_probe_succeeds(
         return httpx.Response(404)
 
     _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(
-            minimax_enabled=False,
-            model2vec_enabled=False,
-        )
-    )
+    svc = EmbeddingService(settings=EmbeddingSettings(minimax_enabled=False))
     await svc.initialize()
     assert svc.backend_name() == "llama_cpp"
     assert svc.is_available() is True
     assert svc.dimension() == 2
 
 
-async def test_initialize_exception_in_probe_does_not_break_chain(monkeypatch) -> None:
-    """An unhandled exception in one probe is logged and the chain continues."""
+async def test_initialize_exception_in_probe_isolated_then_raises(
+    monkeypatch,
+) -> None:
+    """An exception in one probe is logged; the chain continues and then fails hard."""
     # The probe methods already swallow httpx.HTTPError. We verify the
     # broader catch-all by injecting a probe that raises a non-HTTPError.
     call_count = {"i": 0}
 
     async def _flaky_probe(self) -> bool:
         call_count["i"] += 1
-        if call_count["i"] == 1:
-            raise RuntimeError("probe blew up")
-        return False  # subsequent probes return False → fall through to mock
+        raise RuntimeError("probe blew up")
 
     monkeypatch.setattr(
         "oneiric.adapters.observability.embeddings.EmbeddingService._probe_llama_cpp",
         _flaky_probe,
     )
 
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(
-            minimax_enabled=False,
-            model2vec_enabled=False,
-        )
-    )
-    # The exception is caught and logged (debug), chain continues to mock
-    await svc.initialize()
-    assert svc.backend_name() == "mock"
+    svc = EmbeddingService(settings=EmbeddingSettings(minimax_enabled=False))
+    with pytest.raises(RuntimeError, match="No semantic embedding backend"):
+        await svc.initialize()
+    assert svc.backend_name() == "uninitialized"
     assert call_count["i"] == 1
 
 
@@ -734,12 +578,7 @@ async def test_encode_after_initialize_routes_to_selected_backend(monkeypatch) -
         return httpx.Response(404)
 
     _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(
-            minimax_enabled=False,
-            model2vec_enabled=False,
-        )
-    )
+    svc = EmbeddingService(settings=EmbeddingSettings(minimax_enabled=False))
     await svc.initialize()
     assert svc.backend_name() == "llama_cpp"
 
@@ -748,9 +587,12 @@ async def test_encode_after_initialize_routes_to_selected_backend(monkeypatch) -
     assert result.shape == (2,)
 
 
-async def test_embed_trace_falls_back_when_encode_raises(monkeypatch) -> None:
-    """When the selected backend's encode raises, embed_trace returns the
-    deterministic mock fallback instead of propagating."""
+async def test_embed_trace_propagates_encode_failure(monkeypatch) -> None:
+    """When the selected backend's encode raises, embed_trace propagates.
+
+    A failed encode must not be replaced with a deterministic mock vector,
+    which would put a meaningless vector in the semantic index.
+    """
 
     def handler(request: httpx.Request) -> httpx.Response:
         # Probe (GET /v1/models) succeeds
@@ -762,7 +604,7 @@ async def test_embed_trace_falls_back_when_encode_raises(monkeypatch) -> None:
         return httpx.Response(404)
 
     # But the subsequent encode() call will raise
-    async def _broken_encode(self, text: str) -> np.ndarray:
+    async def _broken_encode(self, texts: list[str]) -> list[np.ndarray]:
         raise httpx.HTTPError("backend died mid-encode")
 
     _install_mock_client(monkeypatch, handler)
@@ -771,19 +613,12 @@ async def test_embed_trace_falls_back_when_encode_raises(monkeypatch) -> None:
         _broken_encode,
     )
 
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(
-            minimax_enabled=False,
-            model2vec_enabled=False,
-        )
-    )
+    svc = EmbeddingService(settings=EmbeddingSettings(minimax_enabled=False))
     await svc.initialize()
     assert svc.backend_name() == "llama_cpp"
 
-    # embed_trace should catch the encode failure and return the mock fallback
-    result = await svc.embed_trace({"trace_id": "abc", "service": "s"})
-    assert isinstance(result, np.ndarray)
-    assert result.shape == (FLEET_EMBEDDING_DIM,)
+    with pytest.raises(httpx.HTTPError, match="backend died mid-encode"):
+        await svc.embed_trace({"trace_id": "abc", "service": "s"})
 
 
 # ---------------------------------------------------------------------------
@@ -801,9 +636,17 @@ def test_embedding_settings_defaults_and_width_cross_check() -> None:
     settings = EmbeddingSettings()
     assert settings.llama_cpp_base_url == "http://localhost:8081"
     assert settings.dimension == FLEET_EMBEDDING_DIM
-    assert settings.mock_dimension == FLEET_EMBEDDING_DIM
     assert settings.openai_base_url == "https://api.openai.com/v1"
     assert settings.openai_model == FLEET_EMBEDDING_MODEL
+    assert "mock_fallback" not in EmbeddingSettings.model_fields
+    assert "mock_dimension" not in EmbeddingSettings.model_fields
+    assert "model2vec_enabled" not in EmbeddingSettings.model_fields
+    assert "model2vec_model_name" not in EmbeddingSettings.model_fields
+    assert "model2vec_cache_dir" not in EmbeddingSettings.model_fields
+
+    for removed in ("model2vec", "mock"):
+        with pytest.raises(ValueError):
+            EmbeddingSettings(backend=removed)
 
     with pytest.raises(ValueError, match="fleet embedding width"):
         EmbeddingSettings(dimension=1536)
@@ -893,7 +736,6 @@ async def test_initialize_prefers_openai_direct_over_llama_cpp(monkeypatch) -> N
         settings=EmbeddingSettings(
             openai_api_key="sk-test",
             minimax_enabled=False,
-            model2vec_enabled=False,
         )
     )
     await svc.initialize()
@@ -936,7 +778,9 @@ async def test_encode_routes_to_openai_adapter() -> None:
     assert len(batch) == 2
 
 
-async def test_initialize_mock_fallback_disabled_raises(monkeypatch) -> None:
+async def test_initialize_raises_hard_when_no_leg_reachable(monkeypatch) -> None:
+    """Default settings fail hard: the mock is never a fallback."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("nothing reachable")
 
@@ -946,13 +790,12 @@ async def test_initialize_mock_fallback_disabled_raises(monkeypatch) -> None:
             openai_enabled=False,
             llama_cpp_enabled=True,
             minimax_enabled=False,
-            model2vec_enabled=False,
-            mock_fallback=False,
         )
     )
-    with pytest.raises(RuntimeError, match="mock_fallback is disabled"):
+    with pytest.raises(RuntimeError, match="No semantic embedding backend"):
         await svc.initialize()
     assert svc.backend_name() == "uninitialized"
+    assert svc.is_available() is False
 
 
 async def test_probe_encode_via_sends_headers(monkeypatch) -> None:

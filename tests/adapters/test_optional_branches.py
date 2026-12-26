@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 
 from oneiric.adapters.dns.gcdns import GCDNSAdapter, GCDNSSettings
@@ -76,12 +75,12 @@ def test_adapter_metrics_branches(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_embedding_service_branches(monkeypatch) -> None:
-    """Trace-helper + fallback behavior of the hybrid EmbeddingService.
+    """Trace-helper + hard-failure behavior of the hybrid EmbeddingService.
 
     The old sentence-transformers-specific branches were removed when
     the chain replaced the eager model loader. New branches live in
-    ``tests/adapters/observability/test_hybrid_embeddings.py`` (probe
-    chain, encode delegation, mock fallback).
+    ``tests/adapters/observability/test_embedding_settings.py`` (probe
+    chain, encode delegation, hard failure).
     """
     service = EmbeddingService()
     trace = {
@@ -100,24 +99,15 @@ async def test_embedding_service_branches(monkeypatch) -> None:
         ),
         int,
     )
-    # Mock fallback is L2-normalized at the configured dimension.
-    from oneiric.adapters.observability.embeddings import FLEET_EMBEDDING_DIM
 
-    assert len(service._generate_fallback_embedding("x")) == FLEET_EMBEDDING_DIM
-
-    assert (
-        abs(float(np.linalg.norm(service._generate_fallback_embedding("x"))) - 1.0)
-        < 1e-5
-    )
-
-    # When ``encode`` raises, ``embed_trace`` must fall back to the
-    # deterministic mock rather than propagating the error.
+    # When ``encode`` raises, ``embed_trace`` propagates rather than
+    # substituting a deterministic mock vector.
     async def boom(*_args: object, **_kwargs: object) -> object:
         raise RuntimeError("encode failed")
 
     monkeypatch.setattr(service, "encode", boom)
-    fallback = await service.embed_trace({"trace_id": "trace-1"})
-    assert len(fallback) == FLEET_EMBEDDING_DIM
+    with pytest.raises(RuntimeError, match="encode failed"):
+        await service.embed_trace({"trace_id": "trace-1"})
 
 
 @pytest.mark.asyncio
