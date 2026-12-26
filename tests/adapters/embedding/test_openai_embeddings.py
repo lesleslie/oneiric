@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import SecretStr
 
 from oneiric.adapters.embedding.openai import (
     OpenAIEmbeddingAdapter,
@@ -102,6 +103,27 @@ def test_openai_leg_refuses_width_its_capability_cannot_request() -> None:
 
     with pytest.raises(ValueError, match="exceeds declared native_width"):
         OpenAIEmbeddingSettings(dimensions=4096, native_width=3072)
+
+
+def test_openai_settings_leg_config_uses_sdk_convention() -> None:
+    settings = OpenAIEmbeddingSettings(
+        model="cohere/embed-v4",
+        dimensions=1024,
+        native_width=1536,
+        width_parameter="output_dimension",
+        base_url="https://api.example.com/v1",
+        api_key=SecretStr("sk-test"),
+    )
+
+    config = settings.leg_config()
+
+    assert config.base_url_convention == "sdk"
+    assert config.base_url == "https://api.example.com/v1"
+    assert config.embeddings_url() == "https://api.example.com/v1/embeddings"
+    assert config.model == "cohere/embed-v4"
+    assert config.dimensions == 1024
+    assert config.width_parameter == "output_dimension"
+    assert config.headers() == {"Authorization": "Bearer sk-test"}
 
 
 @pytest.mark.asyncio

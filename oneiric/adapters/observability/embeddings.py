@@ -46,8 +46,11 @@ from typing import TYPE_CHECKING, Any
 
 import httpx2 as httpx
 import numpy as np
-from pydantic import SecretStr
 
+from oneiric.adapters.embedding.openai_compatible import (
+    OpenAICompatibleHTTPLeg,
+    post_embedding_probe,
+)
 from oneiric.adapters.observability.embedding_contract import (
     FLEET_EMBEDDING_DIM,
     FLEET_EMBEDDING_MODEL,
@@ -356,14 +359,18 @@ class EmbeddingService:
         except ImportError:
             return False
 
+        config = self._settings.openai_compatible_config("openai_direct")
         adapter = OpenAIEmbeddingAdapter(
             OpenAIEmbeddingSettings(
-                model=self._settings.openai_model,
-                dimensions=self._settings.dimension,
-                api_key=SecretStr(self._settings.openai_api_key),
-                base_url=self._settings.openai_base_url,
+                model=config.model,
+                dimensions=config.dimensions,
+                api_key=config.api_key,
+                base_url=config.base_url,
                 timeout=float(self._settings.openai_timeout_seconds),
                 batch_size=self._settings.batch_size,
+                native_width=config.native_width,
+                supports_server_truncation=config.supports_server_truncation,
+                width_parameter=config.width_parameter,
             )
         )
         try:
@@ -381,29 +388,20 @@ class EmbeddingService:
         self._backend_dim = adapter.last_dimension() or self._settings.dimension
         return True
 
+    def _llama_cpp_leg(self) -> OpenAICompatibleHTTPLeg:
+        return OpenAICompatibleHTTPLeg(
+            self._settings.openai_compatible_config("llama_cpp"),
+            timeout=self._settings.llama_cpp_timeout_seconds,
+        )
+
     async def _probe_llama_cpp(self) -> bool:
         if not self._settings.llama_cpp_enabled:
             return False
-        url = f"{self._settings.llama_cpp_base_url.rstrip('/')}/v1/models"
-        try:
-            async with httpx.AsyncClient(
-                timeout=self._settings.llama_cpp_timeout_seconds
-            ) as client:
-                resp = await client.get(url)
-                if resp.status_code == 200:
-                    # Try a single encode to confirm dimension.
-                    probe_vec = await self._probe_encode_via(
-                        client,
-                        f"{self._settings.llama_cpp_base_url.rstrip('/')}/v1/embeddings",
-                        self._settings.llama_cpp_model,
-                        ["probe"],
-                    )
-                    if probe_vec is not None:
-                        self._backend_dim = int(probe_vec.shape[0])
-                        return True
-        except httpx.HTTPError:
+        probe_vec = await self._llama_cpp_leg().probe()
+        if probe_vec is None:
             return False
-        return False
+        self._backend_dim = int(probe_vec.shape[0])
+        return True
 
     async def _probe_minimax(self) -> bool:
         if (
@@ -483,18 +481,12 @@ class EmbeddingService:
         Returns:
             The resulting ``np.ndarray`` on success, ``None`` otherwise.
         """
-        try:
-            payload = {"model": model, "input": texts}
-            resp = await client.post(url, json=payload, headers=headers)
-            if resp.status_code != 200:
-                return None
-            body = resp.json()
-            data = body.get("data") or []
-            if data and "embedding" in data[0]:
-                return np.asarray(data[0]["embedding"], dtype=np.float32)
-        except httpx.HTTPError, ValueError, KeyError:
-            return None
-        return None
+        return await post_embedding_probe(
+            client,
+            url,
+            {"model": model, "input": texts},
+            headers=headers,
+        )
 
     # ------------------------------------------------------------------
     # Per-backend encode
@@ -511,18 +503,7 @@ class EmbeddingService:
         ]
 
     async def _encode_llama_cpp(self, texts: list[str]) -> list[np.ndarray]:
-        url = f"{self._settings.llama_cpp_base_url.rstrip('/')}/v1/embeddings"
-        async with httpx.AsyncClient(
-            timeout=self._settings.llama_cpp_timeout_seconds
-        ) as client:
-            resp = await client.post(
-                url, json={"model": self._settings.llama_cpp_model, "input": texts}
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            return [
-                np.asarray(item["embedding"], dtype=np.float32) for item in body["data"]
-            ]
+        return await self._llama_cpp_leg().encode(texts)
 
     async def _encode_minimax(self, texts: list[str]) -> list[np.ndarray]:
         url = f"{self._settings.minimax_base_url.rstrip('/')}/embeddings"

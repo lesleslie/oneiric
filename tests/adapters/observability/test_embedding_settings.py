@@ -101,6 +101,22 @@ def test_embedding_settings_accepts_fractional_timeout() -> None:
     assert settings.llama_cpp_timeout_seconds == 2.5
 
 
+def test_embedding_settings_reads_capability_and_llama_key_env_vars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(f"{_ENV_PREFIX}OPENAI_NATIVE_WIDTH", "1536")
+    monkeypatch.setenv(f"{_ENV_PREFIX}OPENAI_WIDTH_PARAMETER", "output_dimension")
+    monkeypatch.setenv(f"{_ENV_PREFIX}OPENAI_SUPPORTS_SERVER_TRUNCATION", "false")
+    monkeypatch.setenv(f"{_ENV_PREFIX}LLAMA_CPP_API_KEY", "local-key")
+
+    settings = EmbeddingSettings.from_env()
+
+    assert settings.openai_native_width == 1536
+    assert settings.openai_width_parameter == "output_dimension"
+    assert settings.openai_supports_server_truncation is False
+    assert settings.llama_cpp_api_key == "local-key"
+
+
 # ---------------------------------------------------------------------------
 # Substrate embedding__* resolution
 # ---------------------------------------------------------------------------
@@ -192,6 +208,68 @@ def test_from_substrate_rejects_non_fleet_width() -> None:
         EmbeddingSettings.from_substrate(substrate)
 
 
+def test_openai_compatible_config_defaults_preserve_base_url_conventions() -> None:
+    settings = EmbeddingSettings()
+
+    openai_config = settings.openai_compatible_config("openai_direct")
+    llama_config = settings.openai_compatible_config("llama_cpp")
+
+    assert openai_config.base_url == "https://api.openai.com/v1"
+    assert openai_config.embeddings_url() == "https://api.openai.com/v1/embeddings"
+    assert openai_config.api_key is None
+    assert llama_config.base_url == "http://localhost:8081"
+    assert llama_config.embeddings_url() == "http://localhost:8081/v1/embeddings"
+    assert llama_config.api_key is None
+
+
+def test_openai_compatible_config_rejects_unrequestable_width_capability() -> None:
+    settings = EmbeddingSettings(
+        openai_native_width=1536,
+        openai_supports_server_truncation=False,
+        openai_width_parameter=None,
+    )
+
+    with pytest.raises(ValueError, match="server-side truncation"):
+        settings.openai_compatible_config("openai_direct")
+
+
+def test_openai_compatible_config_preserves_leg_conventions_and_auth() -> None:
+    settings = EmbeddingSettings(
+        openai_api_key="sk-test",
+        openai_model="cohere/embed-v4",
+        openai_base_url="https://api.cohere.ai/compatibility/v1",
+        openai_native_width=1536,
+        openai_width_parameter="output_dimension",
+        llama_cpp_api_key="local-key",
+    )
+
+    openai_config = settings.openai_compatible_config("openai_direct")
+
+    assert openai_config.base_url_convention == "sdk"
+    assert openai_config.base_url == "https://api.cohere.ai/compatibility/v1"
+    assert openai_config.model == "cohere/embed-v4"
+    assert openai_config.dimensions == FLEET_EMBEDDING_DIM
+    assert openai_config.native_width == 1536
+    assert openai_config.width_parameter == "output_dimension"
+    assert openai_config.api_key is not None
+    assert openai_config.api_key.get_secret_value() == "sk-test"
+    assert (
+        openai_config.embeddings_url()
+        == "https://api.cohere.ai/compatibility/v1/embeddings"
+    )
+
+    llama_config = settings.openai_compatible_config("llama_cpp")
+
+    assert llama_config.base_url_convention == "bare_root"
+    assert llama_config.base_url == "http://localhost:8081"
+    assert llama_config.model == "nomic-embed-text"
+    assert llama_config.dimensions is None
+    assert llama_config.api_key is not None
+    assert llama_config.api_key.get_secret_value() == "local-key"
+    assert llama_config.embeddings_url() == "http://localhost:8081/v1/embeddings"
+    assert llama_config.models_url() == "http://localhost:8081/v1/models"
+
+
 # ---------------------------------------------------------------------------
 # Backend selection and service wiring
 # ---------------------------------------------------------------------------
@@ -268,6 +346,37 @@ async def test_backend_mock_skips_probes(monkeypatch: pytest.MonkeyPatch) -> Non
     assert service.backend_name() == "mock"
     assert service.dimension() == FLEET_EMBEDDING_DIM
     assert service.is_available() is False
+
+
+async def test_llama_cpp_leg_sends_bearer_auth_when_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.headers.get("Authorization") == "Bearer local-key"
+        if request.url.path.endswith("/v1/models"):
+            return httpx.Response(200, content=b'{"data": []}')
+        return httpx.Response(200, content=b'{"data": [{"embedding": [3.0, 4.0]}]}')
+
+    _install_mock_client(monkeypatch, handler)
+    service = EmbeddingService(
+        settings=EmbeddingSettings(
+            backend="llama_cpp",
+            llama_cpp_api_key="local-key",
+            minimax_enabled=False,
+            model2vec_enabled=False,
+        )
+    )
+    await service.initialize()
+
+    assert service.backend_name() == "llama_cpp"
+    assert [request.method for request in requests] == ["GET", "POST"]
+    assert all(
+        request.headers.get("Authorization") == "Bearer local-key"
+        for request in requests
+    )
 
 
 async def test_from_substrate_llama_cpp_drives_service_requests(
@@ -349,6 +458,52 @@ async def test_probe_openai_forwards_batch_size(
 
     assert await service._probe_openai() is True
     assert captured["batch_size"] == 11
+
+
+async def test_probe_openai_forwards_capability_and_auth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from oneiric.adapters.embedding.openai import OpenAIEmbeddingAdapter
+
+    captured: dict[str, object] = {}
+
+    async def fake_init(self) -> None:
+        captured["model"] = self._settings.model
+        captured["base_url"] = self._settings.base_url
+        captured["dimensions"] = self._settings.dimensions
+        captured["native_width"] = self._settings.native_width
+        captured["supports_server_truncation"] = (
+            self._settings.supports_server_truncation
+        )
+        captured["width_parameter"] = self._settings.width_parameter
+        captured["api_key"] = (
+            self._settings.api_key.get_secret_value()
+            if self._settings.api_key
+            else None
+        )
+        self._last_dimensions = FLEET_EMBEDDING_DIM
+
+    monkeypatch.setattr(OpenAIEmbeddingAdapter, "init", fake_init)
+    service = EmbeddingService(
+        settings=EmbeddingSettings(
+            openai_api_key="sk-test",
+            openai_model="cohere/embed-v4",
+            openai_base_url="https://api.cohere.ai/compatibility/v1",
+            openai_native_width=1536,
+            openai_width_parameter="output_dimension",
+        )
+    )
+
+    assert await service._probe_openai() is True
+    assert captured == {
+        "model": "cohere/embed-v4",
+        "base_url": "https://api.cohere.ai/compatibility/v1",
+        "dimensions": FLEET_EMBEDDING_DIM,
+        "native_width": 1536,
+        "supports_server_truncation": True,
+        "width_parameter": "output_dimension",
+        "api_key": "sk-test",
+    }
 
 
 def test_model2vec_cache_dir_forwarded(monkeypatch: pytest.MonkeyPatch) -> None:

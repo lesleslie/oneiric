@@ -22,9 +22,14 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from oneiric.adapters.embedding.openai_compatible import (
+    DEFAULT_OPENAI_BASE_URL,
+    OpenAICompatibleBackend,
+    OpenAICompatibleLegConfig,
+)
 from oneiric.adapters.observability.embedding_contract import (
     FLEET_EMBEDDING_DIM,
     FLEET_EMBEDDING_MODEL,
@@ -54,14 +59,24 @@ class EmbeddingSettings(BaseSettings):
         batch_size: Maximum texts per encode request.
         backend: Restrict the chain to one leg; ``None`` probes the chain.
         llama_cpp_enabled: Whether to probe llama.cpp server.
-        llama_cpp_base_url: llama-server HTTP root (no trailing /v1).
+        llama_cpp_base_url: llama-server bare root (the leg appends ``/v1``).
         llama_cpp_model: Embedding model name to request from llama-server.
+        llama_cpp_api_key: Optional Bearer credential for llama-server.
         llama_cpp_timeout_seconds: Probe + encode timeout.
-        openai_enabled: Whether to probe the direct OpenAI leg.
-        openai_api_key: OpenAI API key. Absent → the direct leg is skipped.
-        openai_base_url: OpenAI-compatible base URL (includes ``/v1``).
-        openai_model: Model requested on the direct OpenAI leg.
-        openai_timeout_seconds: Direct OpenAI request timeout.
+        openai_enabled: Whether to probe the OpenAI-compatible leg.
+        openai_api_key: OpenAI-compatible API key. Absent → the leg is skipped.
+        openai_base_url: OpenAI-compatible SDK base URL (includes ``/v1``).
+        openai_model: Model requested on the OpenAI-compatible leg.
+        openai_timeout_seconds: OpenAI-compatible request timeout.
+        openai_native_width: Declared native output width of the configured
+            model. ``None`` means unknown, so the target width is requested
+            through ``openai_width_parameter``.
+        openai_supports_server_truncation: Whether the endpoint accepts its
+            width parameter to truncate below its native width.
+        openai_width_parameter: Request field that selects the output width
+            (per-vendor: ``dimensions``, ``output_dimension``,
+            ``output_dimensionality``); ``None`` means the endpoint cannot set
+            the width.
         minimax_enabled: Whether to probe MiniMax (api.minimax.chat).
         minimax_api_key: Bearer token (usually ``${MINIMAX_API_KEY}``).
         minimax_group_id: Group ID query param (usually ``${MINIMAX_GROUP_ID}``).
@@ -109,18 +124,22 @@ class EmbeddingSettings(BaseSettings):
         ),
     )
 
-    # llama.cpp server (local)
+    # llama.cpp server (local, bare-root convention)
     llama_cpp_enabled: bool = True
     llama_cpp_base_url: str = "http://localhost:8081"
     llama_cpp_model: str = "nomic-embed-text"
+    llama_cpp_api_key: str | None = None
     llama_cpp_timeout_seconds: float = Field(default=5, gt=0, le=300)
 
-    # Direct OpenAI (fleet index leg)
+    # OpenAI-compatible endpoint (fleet index leg, SDK convention includes /v1)
     openai_enabled: bool = True
     openai_api_key: str | None = None
-    openai_base_url: str = "https://api.openai.com/v1"
+    openai_base_url: str = DEFAULT_OPENAI_BASE_URL
     openai_model: str = FLEET_EMBEDDING_MODEL
     openai_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    openai_native_width: int | None = None
+    openai_supports_server_truncation: bool = True
+    openai_width_parameter: str | None = "dimensions"
 
     # MiniMax / ZhipuAI (cloud)
     minimax_enabled: bool = True
@@ -147,6 +166,53 @@ class EmbeddingSettings(BaseSettings):
                 f"width {FLEET_EMBEDDING_DIM}; got {self.dimension}"
             )
         return self
+
+    def openai_compatible_config(
+        self,
+        backend: OpenAICompatibleBackend,
+    ) -> OpenAICompatibleLegConfig:
+        """Build the generic OpenAI-compatible leg config for ``backend``.
+
+        Both OpenAI-compatible legs are one leg type over
+        ``(base_url, model, dimensions, auth)``; only the deliberate base-URL
+        convention differs:
+
+        - ``openai_direct`` uses the SDK convention: ``base_url`` includes
+          ``/v1`` (e.g. ``https://api.openai.com/v1``) and the endpoint is
+          ``{base_url}/embeddings``.
+        - ``llama_cpp`` uses the llama.cpp bare-root convention: ``base_url``
+          is ``http://localhost:8081`` and the leg appends ``/v1``. llama.cpp
+          rejects unknown body fields, so ``dimensions`` is never requested
+          on this leg.
+        """
+        if backend == "openai_direct":
+            return OpenAICompatibleLegConfig(
+                base_url=self.openai_base_url,
+                model=self.openai_model,
+                dimensions=self.dimension,
+                api_key=(
+                    SecretStr(self.openai_api_key) if self.openai_api_key else None
+                ),
+                native_width=self.openai_native_width,
+                supports_server_truncation=self.openai_supports_server_truncation,
+                width_parameter=self.openai_width_parameter,
+                base_url_convention="sdk",
+            )
+        if backend == "llama_cpp":
+            return OpenAICompatibleLegConfig(
+                base_url=self.llama_cpp_base_url,
+                model=self.llama_cpp_model,
+                dimensions=None,
+                api_key=(
+                    SecretStr(self.llama_cpp_api_key)
+                    if self.llama_cpp_api_key
+                    else None
+                ),
+                base_url_convention="bare_root",
+            )
+        raise ValueError(
+            f"backend {backend!r} is not an OpenAI-compatible embedding leg"
+        )
 
     @classmethod
     def from_env(cls) -> Self:
