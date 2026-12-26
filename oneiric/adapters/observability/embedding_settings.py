@@ -5,6 +5,11 @@ Defines the per-backend config that ``EmbeddingService`` reads at
 URL/model/timeout fields needed for its probe and encode call. Setting
 ``backend`` restricts the chain to that single leg.
 
+The chain holds semantic legs only (``openai_direct``, ``llama_cpp``,
+``minimax``). There is no offline model2vec leg and no mock fallback: when
+no leg answers, ``EmbeddingService.initialize()`` raises rather than
+landing on a vector space that means nothing.
+
 The configured ``dimension`` is cross-checked against the fleet embedding
 width at construction time: a settings object carrying any other width is
 rejected before a request is ever sent.
@@ -83,11 +88,6 @@ class EmbeddingSettings(BaseSettings):
         minimax_base_url: MiniMax HTTP root (default ``https://api.minimax.chat/v1``).
         minimax_model: MiniMax embedding model (default ``embo-01``).
         minimax_timeout_seconds: Probe + encode timeout.
-        model2vec_enabled: Whether to attempt model2vec (pure-numpy).
-        model2vec_model_name: HuggingFace model id (default ``minishlab/potion-base-32M``).
-        model2vec_cache_dir: Local directory to cache the model.
-        mock_fallback: Whether to allow mock fallback as last resort.
-        mock_dimension: Vector dimension for the mock fallback.
     """
 
     model_config = SettingsConfigDict(
@@ -118,9 +118,8 @@ class EmbeddingSettings(BaseSettings):
     backend: EmbeddingBackend | None = Field(
         default=None,
         description=(
-            "Restrict the chain to a single leg. None probes the full chain "
-            "in order. ``mock`` selects the deterministic fallback without "
-            "probing any leg."
+            "Restrict the chain to a single semantic leg. None probes the "
+            "full chain in order."
         ),
     )
 
@@ -148,15 +147,6 @@ class EmbeddingSettings(BaseSettings):
     minimax_base_url: str = "https://api.minimax.chat/v1"
     minimax_model: str = "embo-01"
     minimax_timeout_seconds: float = Field(default=30, gt=0, le=300)
-
-    # Model2Vec (pure-numpy offline)
-    model2vec_enabled: bool = True
-    model2vec_model_name: str = "minishlab/potion-base-32M"
-    model2vec_cache_dir: str | None = None
-
-    # Mock fallback
-    mock_fallback: bool = True
-    mock_dimension: int = Field(default=FLEET_EMBEDDING_DIM, ge=64, le=4096)
 
     @model_validator(mode="after")
     def _require_fleet_width(self) -> Self:
@@ -240,22 +230,21 @@ class EmbeddingSettings(BaseSettings):
 
         - ``embedding__backend`` → :attr:`backend`
         - ``embedding__model`` → the selected leg's model field
-        - ``embedding__dim`` → :attr:`dimension` and :attr:`mock_dimension`
+        - ``embedding__dim`` → :attr:`dimension`
         - ``embedding__normalize`` → :attr:`normalize`
         - ``embedding__batch_size`` → :attr:`batch_size`
         - ``embedding__timeout_seconds`` → the selected leg's timeout
-        - ``embedding__endpoint_url`` → the selected HTTP leg's base URL
+        - ``embedding__endpoint_url`` → the selected leg's base URL
 
-        The offline ``model2vec`` leg has no timeout or endpoint; ``mock``
-        accepts none of model, timeout or endpoint. A width other than the
-        fleet width is rejected by the model validator.
+        Every leg in the chain is an HTTP OpenAI-compatible endpoint, so each
+        accepts model, timeout and endpoint. A width other than the fleet
+        width is rejected by the model validator.
         """
         backend = substrate.embedding__backend
         width = substrate.embedding__dim
         overrides: dict[str, Any] = {
             "backend": backend,
             "dimension": width,
-            "mock_dimension": width,
             "normalize": substrate.embedding__normalize,
             "batch_size": substrate.embedding__batch_size,
         }
@@ -277,6 +266,4 @@ class EmbeddingSettings(BaseSettings):
             overrides["minimax_timeout_seconds"] = timeout
             if endpoint is not None:
                 overrides["minimax_base_url"] = endpoint
-        elif backend == "model2vec":
-            overrides["model2vec_model_name"] = model
         return cls(**overrides)

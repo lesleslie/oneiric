@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
-import types
 
 import httpx2 as httpx
 import numpy as np
@@ -22,6 +20,7 @@ import pytest
 from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 from oneiric.adapters.observability.embedding_settings import EmbeddingSettings
 from oneiric.adapters.observability.embeddings import EmbeddingService
+from oneiric.core.lifecycle import LifecycleError
 from oneiric.core.substrate_settings import SubstrateSettings
 
 _ENV_PREFIX = "ONEIRIC__EMBEDDINGS__"
@@ -131,7 +130,6 @@ def test_from_substrate_defaults() -> None:
     assert settings.batch_size == 32
     assert settings.normalize is True
     assert settings.dimension == FLEET_EMBEDDING_DIM
-    assert settings.mock_dimension == FLEET_EMBEDDING_DIM
 
 
 def test_from_substrate_maps_llama_cpp_knobs() -> None:
@@ -171,7 +169,7 @@ def test_from_substrate_maps_openai_direct_knobs() -> None:
     assert settings.openai_timeout_seconds == 45.0
 
 
-def test_from_substrate_maps_minimax_and_model2vec_knobs() -> None:
+def test_from_substrate_maps_minimax_knobs() -> None:
     minimax = EmbeddingSettings.from_substrate(
         SubstrateSettings(
             embedding__backend="minimax",
@@ -185,21 +183,14 @@ def test_from_substrate_maps_minimax_and_model2vec_knobs() -> None:
     assert minimax.minimax_base_url == "https://api.minimax.chat/v1"
     assert minimax.minimax_timeout_seconds == 20.0
 
-    model2vec = EmbeddingSettings.from_substrate(
-        SubstrateSettings(
-            embedding__backend="model2vec",
-            embedding__model="minishlab/potion-base-32M",
-        )
-    )
-    assert model2vec.backend == "model2vec"
-    assert model2vec.model2vec_model_name == "minishlab/potion-base-32M"
 
-
-def test_from_substrate_mock_selects_mock() -> None:
-    settings = EmbeddingSettings.from_substrate(
-        SubstrateSettings(embedding__backend="mock")
-    )
-    assert settings.backend == "mock"
+def test_removed_legs_are_not_selectable() -> None:
+    """model2vec and mock left the chain; neither settings surface accepts them."""
+    for removed in ("model2vec", "mock"):
+        with pytest.raises(ValueError):
+            SubstrateSettings(embedding__backend=removed)
+        with pytest.raises(ValueError):
+            EmbeddingSettings(backend=removed)
 
 
 def test_from_substrate_rejects_non_fleet_width() -> None:
@@ -296,7 +287,6 @@ async def test_backend_selection_probes_only_selected_leg(
             backend="llama_cpp",
             openai_api_key="sk-test",
             minimax_enabled=False,
-            model2vec_enabled=False,
         )
     )
     await service.initialize()
@@ -322,30 +312,20 @@ async def test_selected_backend_failure_does_not_probe_other_legs(
     monkeypatch.setattr(EmbeddingService, "_probe_minimax", minimax_probe)
 
     service = EmbeddingService(settings=EmbeddingSettings(backend="llama_cpp"))
-    await service.initialize()
+    with pytest.raises(LifecycleError, match="No semantic embedding backend"):
+        await service.initialize()
 
     assert calls == ["llama_cpp"]
-    assert service.backend_name() == "mock"
+    assert service.backend_name() == "uninitialized"
 
 
-async def test_backend_mock_skips_probes(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def explode(self) -> bool:
-        raise AssertionError("no leg should be probed when backend='mock'")
-
-    for name in (
-        "_probe_openai",
-        "_probe_llama_cpp",
-        "_probe_minimax",
-        "_probe_model2vec",
-    ):
-        monkeypatch.setattr(EmbeddingService, name, explode)
-
-    service = EmbeddingService(settings=EmbeddingSettings(backend="mock"))
-    await service.initialize()
-
-    assert service.backend_name() == "mock"
-    assert service.dimension() == FLEET_EMBEDDING_DIM
-    assert service.is_available() is False
+def test_probe_order_contains_only_semantic_legs() -> None:
+    service = EmbeddingService()
+    assert [name for name, _ in service._probe_order()] == [
+        "openai_direct",
+        "llama_cpp",
+        "minimax",
+    ]
 
 
 async def test_llama_cpp_leg_sends_bearer_auth_when_configured(
@@ -366,7 +346,6 @@ async def test_llama_cpp_leg_sends_bearer_auth_when_configured(
             backend="llama_cpp",
             llama_cpp_api_key="local-key",
             minimax_enabled=False,
-            model2vec_enabled=False,
         )
     )
     await service.initialize()
@@ -503,34 +482,4 @@ async def test_probe_openai_forwards_capability_and_auth(
         "supports_server_truncation": True,
         "width_parameter": "output_dimension",
         "api_key": "sk-test",
-    }
-
-
-def test_model2vec_cache_dir_forwarded(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, object] = {}
-
-    class FakeStaticModel:
-        @classmethod
-        def from_pretrained(cls, name: str, **kwargs: object) -> object:
-            captured["name"] = name
-            captured["kwargs"] = kwargs
-            model = types.SimpleNamespace()
-            model.encode = lambda texts: np.array(
-                [[0.1, 0.2] for _ in texts], dtype=np.float32
-            )
-            return model
-
-    monkeypatch.setitem(
-        sys.modules, "model2vec", types.SimpleNamespace(StaticModel=FakeStaticModel)
-    )
-    service = EmbeddingService(
-        settings=EmbeddingSettings(model2vec_cache_dir="/tmp/m2v-cache")
-    )
-
-    results = service._encode_model2vec(["hello"])
-
-    assert len(results) == 1
-    assert captured == {
-        "name": "minishlab/potion-base-32M",
-        "kwargs": {"cache_dir": "/tmp/m2v-cache"},
     }

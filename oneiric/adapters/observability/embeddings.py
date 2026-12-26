@@ -2,14 +2,18 @@
 
 The Bodai ecosystem needs real semantic embeddings without forcing a
 heavy ONNX/torch dependency on every component. This service probes a
-chain of HTTP and pure-numpy backends at ``initialize()`` time and
-selects the first responder:
+chain of HTTP backends at ``initialize()`` time and selects the first
+responder:
 
     1. OpenAI direct         fleet index        https://api.openai.com/v1
     2. llama.cpp server      local              http://localhost:8081
     3. MiniMax (ZhipuAI)     cloud              https://api.minimax.chat/v1
-    4. Model2Vec             pure-numpy offline minishlab/potion-base-32M
-    5. Mock                  last resort        deterministic Gaussian
+
+Every leg is an OpenAI-compatible semantic embedding endpoint. There is
+no offline embedding leg and no mock fallback: a different model is a
+different vector space, not a failover, and a deterministic mock vector
+is not semantic. When no leg answers, ``initialize()`` raises
+``LifecycleError`` and the service stays uninitialised.
 
 Each leg's probe is a fast GET to ``/v1/models`` (or equivalent). The
 selected backend is cached for the lifetime of the service. ``encode``
@@ -39,7 +43,6 @@ backend is reachable.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from typing import TYPE_CHECKING, Any
@@ -57,6 +60,7 @@ from oneiric.adapters.observability.embedding_contract import (
     FLEET_EMBEDDING_SPACE,
 )
 from oneiric.adapters.observability.embedding_settings import EmbeddingSettings
+from oneiric.core.lifecycle import LifecycleError
 
 __all__ = [
     "FLEET_EMBEDDING_DIM",
@@ -78,10 +82,11 @@ class EmbeddingService:
     """Hybrid embedding service with auto-detected backend.
 
     The service starts in an uninitialised state. Call ``await initialize()``
-    to probe the backend chain and select the first reachable backend.
-    After ``initialize``, ``encode`` and ``embed_trace`` route through
-    that backend, with ``is_available()`` reporting whether a real
-    backend (not the mock fallback) was selected.
+    to probe the semantic backend chain and select the first reachable
+    backend; when none answers, ``initialize()`` raises and the service
+    stays uninitialised. After ``initialize``, ``encode`` and
+    ``embed_trace`` route through that backend, with ``is_available()``
+    reporting whether a backend was selected.
 
     Examples:
         >>> svc = EmbeddingService()
@@ -128,15 +133,15 @@ class EmbeddingService:
     # ------------------------------------------------------------------
 
     async def initialize(self) -> None:
-        """Probe the backend chain and select the first responder.
+        """Probe the semantic backend chain and select the first responder.
 
         Order:
 
-            openai_direct → llama_cpp → minimax → model2vec → mock
+            openai_direct → llama_cpp → minimax
 
-        If every probe fails (or raises), the service falls back to the
-        deterministic mock backend and ``is_available()`` returns ``False``
-        unless ``mock_fallback`` is disabled, in which case it raises.
+        If every probe fails (or raises), the chain does not fall back to a
+        mock or offline vector space. It raises ``LifecycleError`` and the
+        service stays ``uninitialized``.
         """
         if self._openai_adapter is not None:
             await self._openai_adapter.cleanup()
@@ -159,18 +164,10 @@ class EmbeddingService:
                     extra={"backend": name, "error": str(exc)},
                 )
 
-        if not self._settings.mock_fallback:
-            raise RuntimeError(
-                "No embedding backend available and mock_fallback is disabled; "
-                "the semantic chain refuses to start on the mock."
-            )
-
-        # Fallback to mock
-        self._backend = "mock"
-        self._backend_dim = self._settings.mock_dimension
-        logger.warning(
-            "oneiric.embedding.fell_back_to_mock",
-            extra={"dimension": self._backend_dim},
+        tried = ", ".join(name for name, _ in probe_order) or "none"
+        raise LifecycleError(
+            "No semantic embedding backend reachable "
+            f"(tried: {tried}); refusing to start on a mock or offline fallback."
         )
 
     def _probe_order(
@@ -181,21 +178,18 @@ class EmbeddingService:
             ("openai_direct", self._probe_openai),
             ("llama_cpp", self._probe_llama_cpp),
             ("minimax", self._probe_minimax),
-            ("model2vec", self._probe_model2vec),
         )
         selected = self._settings.backend
         if selected is None:
             return legs
-        if selected == "mock":
-            return ()
         for name, probe_fn in legs:
             if name == selected:
                 return ((name, probe_fn),)
         raise ValueError(f"Unknown embedding backend {selected!r}")
 
     def is_available(self) -> bool:
-        """Whether a real (non-mock) backend was selected at initialize."""
-        return self._backend not in ("mock", "uninitialized")
+        """Whether a semantic backend was selected at initialize."""
+        return self._backend != "uninitialized"
 
     def backend_name(self) -> str:
         """Name of the active backend (or ``"uninitialized"``)."""
@@ -261,9 +255,7 @@ class EmbeddingService:
             return await self._encode_llama_cpp(texts)
         if self._backend == "minimax":
             return await self._encode_minimax(texts)
-        if self._backend == "model2vec":
-            return self._encode_model2vec(texts)
-        return [self._generate_fallback_embedding(t) for t in texts]
+        raise RuntimeError(f"Unknown embedding backend {self._backend!r}")
 
     def _normalize_vector(self, vector: np.ndarray) -> np.ndarray:
         arr = np.asarray(vector, dtype=np.float32)
@@ -286,20 +278,18 @@ class EmbeddingService:
 
         Returns:
             ``np.ndarray`` of shape ``(dimension,)``.
+
+        Raises:
+            Exception: Any failure from ``encode`` propagates. A failed
+                encode is not replaced with a deterministic mock vector,
+                which would put a meaningless vector in the index.
         """
         text = self._build_text_from_trace(trace)
         cache_key = self._generate_cache_key(trace)
         cached = _EMBED_CACHE.get((cache_key, text))
         if cached is not None:
             return cached
-        try:
-            embedding = await self.encode(text)
-        except (httpx.HTTPError, RuntimeError, OSError, ValueError) as exc:
-            logger.warning(
-                "oneiric.embedding.encode_failed",
-                extra={"error": str(exc), "trace_id": trace.get("trace_id")},
-            )
-            return self._generate_fallback_embedding(trace.get("trace_id", "unknown"))
+        embedding = await self.encode(text)
         if len(_EMBED_CACHE) >= _EMBED_CACHE_MAX:
             _EMBED_CACHE.pop(next(iter(_EMBED_CACHE)))
         _EMBED_CACHE[(cache_key, text)] = embedding
@@ -324,25 +314,6 @@ class EmbeddingService:
     def _generate_cache_key(self, trace: dict[str, Any]) -> int:
         canonical_trace = json.dumps(trace, sort_keys=True, default=str)
         return hash(canonical_trace)
-
-    def _generate_fallback_embedding(self, trace_id: str) -> np.ndarray:
-        """Generate a deterministic mock embedding.
-
-        Used when ``initialize()`` could not reach any real backend, or
-        when an individual ``encode`` call fails. The output is
-        deterministic for a given ``trace_id`` so search ranks stay
-        stable across runs (semantically meaningless but reproducible).
-        """
-        seed_text = trace_id
-        # Deterministic seed from SHA-256 of the text.
-        digest = hashlib.sha256(seed_text.encode()).digest()
-        seed_int = int.from_bytes(digest[:8], "big")
-        rng = np.random.default_rng(seed_int)
-        vec = rng.standard_normal(self._settings.mock_dimension).astype(np.float32)
-        norm = float(np.linalg.norm(vec))
-        if norm > 0:
-            vec = (vec / norm).astype(np.float32)
-        return vec
 
     # ------------------------------------------------------------------
     # Per-backend probes
@@ -441,26 +412,6 @@ class EmbeddingService:
             return False
         return False
 
-    async def _probe_model2vec(self) -> bool:
-        if not self._settings.model2vec_enabled:
-            return False
-        try:
-            from model2vec import StaticModel  # ty: ignore[import-not-found]
-        except ImportError:
-            return False
-        try:
-            model = StaticModel.from_pretrained(
-                self._settings.model2vec_model_name,
-                **self._model2vec_load_kwargs(),
-            )
-            vec = model.encode(["probe"])
-            self._backend_dim = int(vec.shape[1])
-            # Cache the loaded model for subsequent encode calls.
-            self._model2vec_model = model
-            return True
-        except Exception:
-            return False
-
     async def _probe_encode_via(
         self,
         client: httpx.AsyncClient,
@@ -526,21 +477,3 @@ class EmbeddingService:
             resp.raise_for_status()
             body = resp.json()
             return [np.asarray(vec, dtype=np.float32) for vec in body["vectors"]]
-
-    def _encode_model2vec(self, texts: list[str]) -> list[np.ndarray]:
-        model = getattr(self, "_model2vec_model", None)
-        if model is None:
-            from model2vec import StaticModel  # ty: ignore[import-not-found]
-
-            model = StaticModel.from_pretrained(
-                self._settings.model2vec_model_name,
-                **self._model2vec_load_kwargs(),
-            )
-            self._model2vec_model = model
-        arr = model.encode(texts.copy())
-        return [np.asarray(row, dtype=np.float32) for row in arr]
-
-    def _model2vec_load_kwargs(self) -> dict[str, Any]:
-        if self._settings.model2vec_cache_dir:
-            return {"cache_dir": self._settings.model2vec_cache_dir}
-        return {}

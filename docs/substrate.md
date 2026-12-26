@@ -157,6 +157,16 @@ assert math.isclose(sum(c * c for c in vector), 1.0, abs_tol=1e-6)
 This is enforced by `tests/adapters/embedding/test_normalize_layer.py`
 and is the substrate-wide contract regardless of provider.
 
+The observability `EmbeddingService` probes the semantic legs in order —
+`openai_direct` → `llama_cpp` → `minimax` — and selects the first
+reachable one, or the single leg named by `embedding__backend` /
+`EmbeddingSettings.backend`. The chain holds semantic legs only: the
+offline `model2vec` leg and the deterministic `mock` fallback are not
+part of it. When no leg answers, `initialize()` raises `LifecycleError`
+and the service stays uninitialised rather than starting on a
+non-semantic vector space; an encode failure propagates instead of being
+replaced with a mock vector.
+
 ## 3. Adapter lifecycle: register, resolve, dispose
 
 ### 3.1 Register

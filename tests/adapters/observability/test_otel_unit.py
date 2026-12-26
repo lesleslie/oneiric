@@ -83,9 +83,12 @@ async def test_init_success(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_qs = MagicMock()
     monkeypatch.setattr(otel_mod, "QueryService", lambda **kw: fake_qs)
 
+    adapter._embedding_service.initialize = AsyncMock()
+
     await adapter.init()
     assert adapter._engine is fake_engine
     assert adapter._query_service is fake_qs
+    adapter._embedding_service.initialize.assert_awaited_once()
     assert adapter._flush_task is not None
     adapter._flush_task.cancel()
     try:

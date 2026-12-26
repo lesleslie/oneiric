@@ -1,26 +1,23 @@
 """Public-behavior tests for EmbeddingService trace helpers.
 
 The hybrid chain itself is exercised in
-``tests/adapters/observability/test_hybrid_embeddings.py``. This file
-focuses on the trace-text construction helpers (``_build_text_from_trace``,
-``_generate_cache_key``) and the deterministic mock fallback contract.
+``tests/adapters/observability/test_embedding_settings.py`` and
+``tests/adapters/test_observability_embeddings.py``. This file focuses on
+the trace-text construction helpers (``_build_text_from_trace``,
+``_generate_cache_key``).
 
 The old sentence-transformers integration tests are gone — the model
-loader was replaced by the probe chain. Real-backend tests live in
-``test_hybrid_embeddings.py`` against ``httpx.MockTransport``.
+loader was replaced by the probe chain. The deterministic mock fallback is
+gone too: the chain holds semantic legs only.
 """
 
 from __future__ import annotations
 
 import os
 
-import numpy as np
 import pytest
 
-from oneiric.adapters.observability.embeddings import (
-    FLEET_EMBEDDING_DIM,
-    EmbeddingService,
-)
+from oneiric.adapters.observability.embeddings import EmbeddingService
 
 
 @pytest.fixture
@@ -98,37 +95,8 @@ def test_cache_key_generation(embedding_service: EmbeddingService) -> None:
     assert key1 != key3  # Different trace = different key
 
 
-# ---------------------------------------------------------------------------
-# _generate_fallback_embedding (mock contract)
-#
-# New contract: L2-normalized Gaussian seeded from SHA-256(trace_id).
-# Values are no longer constrained to [0, 1] (Gaussian distribution).
-# ---------------------------------------------------------------------------
-
-
-def test_fallback_embedding_deterministic(embedding_service: EmbeddingService) -> None:
-    """Test fallback embedding is deterministic."""
-    trace_id = "trace-123"
-
-    emb1 = embedding_service._generate_fallback_embedding(trace_id)
-    emb2 = embedding_service._generate_fallback_embedding(trace_id)
-
-    assert np.array_equal(emb1, emb2)
-
-
-def test_fallback_embedding_dimension(embedding_service: EmbeddingService) -> None:
-    """Test fallback embedding has correct dimension."""
-    embedding = embedding_service._generate_fallback_embedding("any-id")
-
-    assert embedding.shape == (FLEET_EMBEDDING_DIM,)
-    assert embedding.dtype == np.float32
-
-
-def test_fallback_embedding_is_l2_normalized(
+def test_no_mock_fallback_embedding_helper(
     embedding_service: EmbeddingService,
 ) -> None:
-    """The mock fallback vector is L2-normalized to unit norm."""
-    embedding = embedding_service._generate_fallback_embedding("test-id")
-
-    norm = float(np.linalg.norm(embedding))
-    assert abs(norm - 1.0) < 1e-5
+    """The deterministic mock vector helper left the semantic chain."""
+    assert not hasattr(embedding_service, "_generate_fallback_embedding")
