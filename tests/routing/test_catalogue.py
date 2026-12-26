@@ -146,7 +146,8 @@ def test_legacy_loader_validates_off_chain_without_activating_it(
     with path.open("a") as stream:
         stream.write("    misspelled: true\n")
     settings = LLMSettings.from_yaml(path)
-    assert [item.name for item in settings.get_enabled_providers()] == ["local"]
+    with pytest.raises(ValidationError, match="misspelled"):
+        settings.get_enabled_providers()
     with pytest.raises(ValidationError, match="misspelled"):
         settings.validate_providers()
 
