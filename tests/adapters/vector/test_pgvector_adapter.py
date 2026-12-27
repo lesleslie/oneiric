@@ -394,13 +394,16 @@ async def test_create_client_default_factory(monkeypatch: pytest.MonkeyPatch) ->
 def test_connection_kwargs_dsn() -> None:
     """_connection_kwargs returns {dsn: ...} when dsn is set (line 332)."""
     settings = PgvectorSettings(
-        dsn="postgresql://user:pass@host/db"
-    )  # betterleaks:allow -- synthetic test input
+        dsn="postgresql://user:pass@host/db"  # betterleaks:allow -- synthetic test input
+    )
     adapter = PgvectorAdapter(settings)
     kwargs = adapter._connection_kwargs()
-    assert kwargs == {
-        "dsn": "postgresql://user:pass@host/db"
-    }  # betterleaks:allow -- synthetic test input
+    assert (
+        kwargs
+        == {
+            "dsn": "postgresql://user:pass@host/db"  # betterleaks:allow -- synthetic test input
+        }
+    )
 
 
 def test_distance_operator_euclidean() -> None:
