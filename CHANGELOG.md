@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.42.3] - 2026-12-27
+
+### Added
+
+- oneiric: Add tier classifier, selector, and circuit-broken provider chain
+- oneiric: Pin the routing catalogue's plan contracts (Tasks 5-7)
+
+### Changed
+
+- Feat/plan16-task3-auth-yaml -> main
+- oneiric: Move observability support modules and rename LLM adapters
+
+### Fixed
+
+- llm: Keep deprecated adapter import aliases for released consumers
+
+### Testing
+
+- oneiric: Align test paths with moved observability and renamed LLM adapters
+
+### Internal
+
+- routing: Replace deprecated MiniMax-M3 with DeepSeek-Flash
+
 ## [0.42.2] - 2026-12-27
 
 ### Added
