@@ -20,7 +20,7 @@ dependencies = [
     # is a thin re-export layer over it.
     # 0.39.0 is the floor for mcp_common.instruction_drift; oneiric's shared
     # instruction-drift audit (scripts/audit_instruction_drift.py) delegates to it.
-    "mcp-common>=0.39.0",
+    "mcp-common>=0.40.0",
     "pydantic>=2.12.5",
     # 2026-10-11: direct pin (was transitive via mcp-common). The substrate
     # now uses pydantic-settings natively (``oneiric.core.config`` extends

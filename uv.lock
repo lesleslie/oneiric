@@ -3521,7 +3521,7 @@ requires-dist = [
     { name = "google-cloud-secret-manager", specifier = ">=2.29.0" },
     { name = "google-cloud-storage", specifier = ">=3.12.0" },
     { name = "ipython", specifier = ">=9.15.0" },
-    { name = "mcp-common", specifier = ">=0.39.0" },
+    { name = "mcp-common", specifier = ">=0.40.0" },
     { name = "msgspec", specifier = ">=0.21.1" },
     { name = "networkx", specifier = ">=3.6.1" },
     { name = "numpy", specifier = ">=2.5.0" },
