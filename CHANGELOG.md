@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.42.2] - 2026-12-27
+
+### Added
+
+- oneiric: The provider catalogue loads the operator file
+
+### Changed
+
+- Chore/hostint-p4-followups-oneiric -> main
+- Feat/hostint-p3-signer-oneiric -> main
+- Feat/hostint-p4-instructions-oneiric -> main
+- Feat/oneiric-embedding-config -> main
+- Feat/oneiric-embedding-hard-failure -> main
+- Feat/oneiric-embedding-width -> main
+- Feat/oneiric-generic-embedding-leg -> main
+- Feat/oneiric-pgvector-hnsw -> main
+- Fix/runtime-registry-warm-feed -> main
+- lint: Drop stale noqa markers
+- observability: Drop redundant float cast in embedding timeout
+- Rename shell adapter module to component (Plan 6 Phase 4)
+
+### Fixed
+
+- lint: Clear remaining BLE001 and PLW1510 findings
+
+### Testing
+
+- observability: Put betterleaks allow markers on flagged URIs
+
 ## [0.42.1] - 2026-12-19
 
 ### Changed
