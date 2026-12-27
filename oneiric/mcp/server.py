@@ -27,6 +27,14 @@ substrate tools via the :func:`_record_feed_success` / :func:`_record_feed_error
 wrappers (the mcp-common recorders are pure state mutators — they do
 not bump ``cycles_total``; that is the caller's responsibility per
 the mcp-common contract).
+
+Plan #16 Task 8 made the feeds truthful. Only the WRITE substrate tools
+and ``oneiric_report_runtime`` record a cycle; the read tools record
+nothing, so a read is neither a producer cycle nor a feed error. The
+caller-driven feeds (:data:`CALLER_DRIVEN_FEEDS`) have no producer
+process at all: one that was never written is excluded from the
+aggregate and from the typed snapshot handed to the metrics helper, and
+is spliced into the body afterwards as an Oneiric-local ``idle`` entry.
 """
 
 from __future__ import annotations
@@ -91,6 +99,19 @@ _report_identity_logger = logging.getLogger(__name__)
 
 # The /health feed oneiric_report_runtime owns (see _resolve_feeds).
 _RUNTIME_REGISTRY_FEED = "runtime_registry"
+
+# Plan #16 Task 8: the substrate feeds whose only producer is a caller
+# (an MCP client writing settings/context/progress). They have no
+# ingester process, so they are built with ``ingester_running=False``
+# and a feed that was never written is reported ``idle`` instead of
+# being pre-warmed with a fabricated success cycle.
+CALLER_DRIVEN_FEEDS: frozenset[str] = frozenset({"settings", "context", "progress"})
+
+# The Oneiric-local reason code carried by an idle caller-driven feed.
+# Deliberately NOT an mcp_common ``ReasonCode`` member: idle entries
+# never reach the typed snapshot the metrics helper consumes, so they
+# cannot widen that enum's wire contract.
+_IDLE_REASON_CODE = "no_producer_caller_driven"
 
 
 def _canonical_payload_sha256(runtime_facts: dict[str, Any]) -> str:
@@ -219,10 +240,12 @@ def _record_feed_success(state: HealthFeedState, entities_count: int) -> None:
 
     The mcp-common contract is that callers manage ``cycles_total``
     themselves (each successful or failed cycle increments it). For the
-    oneiric substrate tools, a single tool invocation = one cycle, so
-    the helper does the increment + entity update + state mutation in
-    one place. The state must already have ``ingester_running=True``
-    set by the feed constructor (see :func:`_resolve_feeds`).
+    oneiric WRITE substrate tools and ``oneiric_report_runtime``, a
+    single tool invocation = one cycle, so the helper does the increment
+    + entity update + state mutation in one place. The state carries
+    whatever ``ingester_running`` its constructor set (see
+    :func:`_resolve_feeds`): ``True`` for ``runtime_registry``, ``False``
+    for the caller-driven feeds.
     """
     state.entities_count = entities_count
     state.last_updated_timestamp = time.time()
@@ -237,6 +260,36 @@ def _record_feed_error(state: HealthFeedState) -> None:
     """
     state.cycles_total += 1
     record_error(state)
+
+
+def _is_never_written(state: HealthFeedState) -> bool:
+    """Return True when *state* has never recorded a cycle.
+
+    :func:`_record_feed_error` bumps ``cycles_total`` without stamping
+    ``last_updated_timestamp``, so an error-only feed is NOT never-written
+    and participates in the aggregate like any other.
+    """
+    return state.cycles_total == 0 and state.last_updated_timestamp is None
+
+
+def _idle_feed_entry() -> dict[str, Any]:
+    """Return the Oneiric-local ``idle`` entry for a never-written feed.
+
+    ``healthy: False`` is intentional — there is no producer to be
+    healthy — and ``idle`` is not a
+    :class:`mcp_common.health.feed.StatusValue` member, which is why the
+    entry is spliced in only after the typed snapshot has been handed to
+    :func:`update_health_metrics`.
+    """
+    return {
+        "status": "idle",
+        "healthy": False,
+        "reason_codes": [_IDLE_REASON_CODE],
+        "entities_count": 0,
+        "last_updated_timestamp": None,
+        "cycles_total": 0,
+        "errors_total": 0,
+    }
 
 
 def _aggregate_health_status(
@@ -264,6 +317,14 @@ def _aggregate_health_status(
     ``feedback-bodai-publisher-install-needs-cycle-credit``, the init
     bumps ``cycles_total = 1`` so this feed reports HEALTHY on first
     probe — without that, ``cycles_total == 0`` is FAILED).
+
+    Plan #16 Task 8: a caller-driven feed (:data:`CALLER_DRIVEN_FEEDS`)
+    that was never written has no producer to be unhealthy about, so it
+    is excluded from the aggregate input and from the typed snapshot
+    handed to :func:`update_health_metrics`; an Oneiric-local ``idle``
+    entry is spliced into a copy of ``checks`` afterwards. The overall
+    status and HTTP code are computed without those feeds while they
+    remain never-written.
     """
     from time import perf_counter
 
@@ -285,7 +346,16 @@ def _aggregate_health_status(
                 ingester_running=True,
             ),
         }
-    snapshot = aggregate_feed_states(states, halflife_seconds=halflife)
+    idle_names = [
+        name
+        for name, state in states.items()
+        if name in CALLER_DRIVEN_FEEDS and _is_never_written(state)
+    ]
+    idle = frozenset(idle_names)
+    aggregate_states = {
+        name: state for name, state in states.items() if name not in idle
+    }
+    snapshot = aggregate_feed_states(aggregate_states, halflife_seconds=halflife)
     duration_ms = (perf_counter() - start) * 1000.0
     status = snapshot["status"]
     http_code = 200 if status in (StatusValue.HEALTHY, StatusValue.WARMING_UP) else 503
@@ -314,33 +384,42 @@ def _aggregate_health_status(
             "health-metrics-emit-failed",
             extra={"component": "oneiric.mcp", "error": str(exc)},
         )
-    return http_code, snapshot
+    if not idle_names:
+        return http_code, snapshot
+    # Metrics have already been emitted on the typed snapshot; the idle
+    # entries are Oneiric-local and would break mcp-common's
+    # ``verdict["status"].value`` read, so they go into a copy.
+    checks: dict[str, Any] = dict(snapshot["checks"])
+    for name in idle_names:
+        checks[name] = _idle_feed_entry()
+    body: HealthSnapshot = {**snapshot, "checks": checks}
+    return http_code, body
 
 
 def _resolve_feeds(
-    feeds: dict[str, HealthFeedState] | None,
+    feeds: dict[str, HealthFeedState] | None = None,
 ) -> dict[str, HealthFeedState]:
     """Return per-route HealthFeedState map (settings/context/progress).
 
-    Constructs mcp-common ``HealthFeedState`` instances with
-    ``ingester_running=True`` so a freshly-booted server reports
-    ``WARMING_UP`` (HTTP 200) on the substrate feeds until the first
-    tool call produces a non-empty entity count. Without
-    ``ingester_running=True``, the mcp-common ``is_healthy`` predicate
-    returns FAILED (HTTP 503) for every feed — the opposite of the
-    pre-migration behavior. See feedback-oneiric-mcp-health-feed-warmup.
+    ``runtime_registry`` has a producer (``oneiric_report_runtime``), so
+    it is built with ``ingester_running=True`` and participates in the
+    aggregate (REQ-RCR-011) — degraded until the first report since
+    process start. The caller-driven feeds have no producer process, so
+    they are built with ``ingester_running=False``: that matches
+    ``scripts/launch_mcp.py::_build_warm_feeds``, so error-only and
+    halflife behaviour agree across launch paths, and a never-written
+    one is reported ``idle`` by :func:`_aggregate_health_status` instead
+    of FAILED.
+
+    The skills_signer feed is NOT in this dict — its SignerFeedState is
+    projected to a HealthFeedState at /health probe time (see
+    :func:`_aggregate_health_status`) so the projection always reads
+    fresh state instead of a captured snapshot.
     """
     if feeds is None:
         feeds = {
-            name: HealthFeedState(ingester_running=True)
-            # REQ-RCR-011: runtime_registry feed participates in /health
-            # aggregator (R3 wiring-discipline fix). Without this entry
-            # the new feed exists but doesn't surface in the aggregate.
-            # The skills_signer feed is NOT in this dict — its
-            # SignerFeedState is projected to a HealthFeedState at /health
-            # probe time (see _aggregate_health_status) so the projection
-            # always reads fresh state instead of a captured snapshot.
-            for name in ("settings", "context", "progress", "runtime_registry")
+            name: HealthFeedState(ingester_running=name not in CALLER_DRIVEN_FEEDS)
+            for name in ("settings", "context", "progress", _RUNTIME_REGISTRY_FEED)
         }
     return feeds
 
@@ -376,8 +455,10 @@ def _register_substrate_tools(
     """Register the 6 substrate tools (3 reads + 3 writes).
 
     T7-T12 batch: read_settings / write_settings / read_context /
-    write_context / read_progress / write_progress. Each tool records
-    success/error on its feed and returns a dict-shaped payload.
+    write_context / read_progress / write_progress. Every tool returns a
+    dict-shaped payload. Only the WRITE tools record success/error on
+    their feed: since Plan #16 Task 8 a read is not a producer cycle, and
+    a read failure is not a feed error.
     """
     # ----- T7: read_settings -----
 
@@ -388,25 +469,22 @@ def _register_substrate_tools(
         allow_anonymous=True,
     )
     async def oneiric_read_settings() -> dict[str, Any]:
-        """Return the current settings record + history."""
-        feed = feeds["settings"]
-        try:
-            raw = store.read_settings()
-            current = raw.get("current")
-            history = list(raw.get("history", []))
-            payload_version = current["payload"]["version"] if current else None
-            rendered = {
-                "version": payload_version,
-                "settings_version": payload_version,
-                "current": current,
-                "history": history,
-                "history_total": len(history),
-            }
-        except OSError, ValueError, TypeError:
-            _record_feed_error(feed)
-            raise
-        _record_feed_success(feed, entities_count=1 if current else 0)
-        return rendered
+        """Return the current settings record + history.
+
+        Records no feed cycle (Plan #16 Task 8): a read is not a producer,
+        and a read failure is not a feed error.
+        """
+        raw = store.read_settings()
+        current = raw.get("current")
+        history = list(raw.get("history", []))
+        payload_version = current["payload"]["version"] if current else None
+        return {
+            "version": payload_version,
+            "settings_version": payload_version,
+            "current": current,
+            "history": history,
+            "history_total": len(history),
+        }
 
     # ----- T8: write_settings -----
 
@@ -445,29 +523,26 @@ def _register_substrate_tools(
         allow_anonymous=True,
     )
     async def oneiric_read_context() -> dict[str, Any]:
-        """Return the current ContextVersion per tenant + history."""
-        feed = feeds["context"]
-        try:
-            raw = store.read_context()
-            tenants_raw = raw.get("tenants", {}) or {}
-            tenants: list[dict[str, Any]] = []
-            for tenant_id, entry in tenants_raw.items():
-                current = entry.get("current")
-                history = list(entry.get("history", []))
-                tenants.append(
-                    {
-                        "tenant_id": tenant_id,
-                        "current": current,
-                        "history": history,
-                        "history_total": len(history),
-                    }
-                )
-            rendered = {"tenants": tenants, "tenant_total": len(tenants)}
-        except OSError, ValueError, TypeError:
-            _record_feed_error(feed)
-            raise
-        _record_feed_success(feed, entities_count=len(tenants))
-        return rendered
+        """Return the current ContextVersion per tenant + history.
+
+        Records no feed cycle (Plan #16 Task 8): a read is not a producer,
+        and a read failure is not a feed error.
+        """
+        raw = store.read_context()
+        tenants_raw = raw.get("tenants", {}) or {}
+        tenants: list[dict[str, Any]] = []
+        for tenant_id, entry in tenants_raw.items():
+            current = entry.get("current")
+            history = list(entry.get("history", []))
+            tenants.append(
+                {
+                    "tenant_id": tenant_id,
+                    "current": current,
+                    "history": history,
+                    "history_total": len(history),
+                }
+            )
+        return {"tenants": tenants, "tenant_total": len(tenants)}
 
     # ----- T10: write_context -----
 
@@ -514,30 +589,27 @@ def _register_substrate_tools(
         allow_anonymous=True,
     )
     async def oneiric_read_progress() -> dict[str, Any]:
-        """Return the progress snapshots per workflow."""
-        feed = feeds["progress"]
-        try:
-            raw = store.read_progress()
-            workflows_raw = raw.get("workflows", {}) or {}
-            workflows: list[dict[str, Any]] = []
-            for workflow_id, entry in workflows_raw.items():
-                snapshots = list(entry.get("snapshots", []))
-                workflows.append(
-                    {
-                        "workflow_id": workflow_id,
-                        "snapshots": snapshots,
-                        "snapshot_total": len(snapshots),
-                    }
-                )
-            rendered = {
-                "workflows": workflows,
-                "workflow_total": len(workflows),
-            }
-        except OSError, ValueError, TypeError:
-            _record_feed_error(feed)
-            raise
-        _record_feed_success(feed, entities_count=len(workflows))
-        return rendered
+        """Return the progress snapshots per workflow.
+
+        Records no feed cycle (Plan #16 Task 8): a read is not a producer,
+        and a read failure is not a feed error.
+        """
+        raw = store.read_progress()
+        workflows_raw = raw.get("workflows", {}) or {}
+        workflows: list[dict[str, Any]] = []
+        for workflow_id, entry in workflows_raw.items():
+            snapshots = list(entry.get("snapshots", []))
+            workflows.append(
+                {
+                    "workflow_id": workflow_id,
+                    "snapshots": snapshots,
+                    "snapshot_total": len(snapshots),
+                }
+            )
+        return {
+            "workflows": workflows,
+            "workflow_total": len(workflows),
+        }
 
     # ----- T12: write_progress -----
 
@@ -1234,6 +1306,13 @@ def _register_health_tool(
         Use the ``status`` field to drive alerting and the ``checks``
         map to localize which feed is degraded. ``healthy`` mirrors
         ``status == "healthy"`` for callers that prefer a boolean.
+
+        Plan #16 Task 8: a caller-driven feed that was never written
+        carries the Oneiric-local per-feed status ``"idle"`` (reason
+        ``no_producer_caller_driven``, ``healthy: false``). It is
+        excluded from the top-level ``status``, so treat an unknown
+        per-feed status string as opaque rather than rebuilding a
+        ``StatusValue`` from it.
         """
         _status_code, snapshot = _aggregate_health_status(feeds)
         return dict(snapshot)

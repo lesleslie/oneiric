@@ -11,7 +11,7 @@ Public invocation from launchd ``com.mcp.oneiric.plist``:
 
 The wrapper collapses the prior ad-hoc boot sequence (manual
 ``Resolver + LifecycleManager + WorkflowBridge + WorkflowTaskProcessor``
-wiring, manual ``health_feeds`` warm-up, manual
+wiring, manual ``health_feeds`` construction, manual
 ``run_async(transport='http')``) into a single ``mcp_common.server.launcher
 .launch()`` call. The launcher handles ``~/.config/secrets.env`` loading,
 HTTP transport, and uvicorn ``timeout_graceful_shutdown=30``.
@@ -117,44 +117,37 @@ def _build_processor():
 
 
 def _build_warm_feeds() -> dict[str, HealthFeedState]:
-    """Pre-warm every oneiric HealthFeedState with a 'ready to serve' baseline.
+    """Build the substrate HealthFeedStates with no fabricated success.
 
-    The launcher's ``warm_settings_feed()`` (mcp-common) constructs an
-    ``mcp_common.health.feed.HealthFeedState`` — same class the oneiric
-    ``/health`` aggregator now consumes (post Phase 1.4 of the
-    mcp-health-check-enrichment plan). This helper builds the
-    consumer-shaped feeds directly via the
-    :func:`oneiric.mcp.server._record_feed_success` wrapper so the
-    aggregator's per-feed ``is_healthy()`` predicate sees a real warm
-    and reports ``WARMING_UP`` (HTTP 200) instead of ``FAILED`` (503).
+    Plan #16 Task 8 removed the pre-warm: recording
+    ``_record_feed_success(entities_count=0)`` on every feed made a
+    freshly-booted server claim a cycle it never ran, which is exactly
+    the kind of untrue ``/health`` body the feeds exist to prevent.
 
-    A fresh mcp-common ``HealthFeedState`` with ``ingester_running=True``
-    and ``cycles_total=0`` trips the HNSW hardening branch
-    (``FEED_NEVER_POPULATED`` → DEGRADED → 503). Pre-warming bumps
-    ``cycles_total`` to 1 and resets the error window so the
-    ``WARMING_UP_EMPTY_FEED`` reason applies instead (HTTP 200). With
-    all four substrate feeds (settings/context/progress/runtime_registry)
-    keyed into the same ``/health`` body, an unwarmed feed forces the
-    aggregate to 503 even on a freshly-booted server. That cascades:
-    ``launch_with_healthcheck.sh`` uses ``curl -fsS``, which exits
-    non-zero on 4xx/5xx, the wrapper kills the Python process, launchd
-    sees ``KeepAlive.Crashed=true``, and the server restart-loops
-    forever (see ``feedback-oneiric-mcp-health-feed-warmup``).
+    Every feed therefore starts never-written (``cycles_total == 0``,
+    ``last_updated_timestamp is None``):
 
-    Each feed starts with ``_record_feed_success(entities_count=0)``
-    — ``cycles_total=1`` (warmed), ``errors_within_window=0`` (clean),
-    ``entities_count=0`` (no real data yet). Subsequent tool calls
-    overwrite with the actual entity count. REQ-004 governs ``/health``
-    public access; this pre-warm is orthogonal — see cookbook Trap K
-    for the full rationale.
+    * ``runtime_registry`` has a producer (``oneiric_report_runtime``), so
+      it is built with ``ingester_running=True`` and reports DEGRADED /
+      ``feed_never_populated`` (HTTP 503) until the first report since
+      process start — Plan #16 Task 14 restarts the components that push.
+    * the caller-driven feeds (:data:`oneiric.mcp.server.CALLER_DRIVEN_FEEDS`
+      — settings/context/progress) have no producer process, so they are
+      built with ``ingester_running=False`` and are reported ``idle``
+      until a caller writes one. This matches
+      :func:`oneiric.mcp.server._resolve_feeds`, so error-only and
+      halflife behaviour agree across launch paths.
+
+    REQ-004 governs ``/health`` public access; this construction is
+    orthogonal — see cookbook Trap K for the launchd rationale.
     """
-    from oneiric.mcp.server import _record_feed_success
+    from oneiric.mcp.server import CALLER_DRIVEN_FEEDS
 
-    feeds = {}
-    for name in ("settings", "context", "progress", "runtime_registry"):
-        feed = HealthFeedState(ingester_running=True)
-        _record_feed_success(feed, entities_count=0)
-        feeds[name] = feed
+    feeds: dict[str, HealthFeedState] = {
+        name: HealthFeedState(ingester_running=False)
+        for name in sorted(CALLER_DRIVEN_FEEDS)
+    }
+    feeds["runtime_registry"] = HealthFeedState(ingester_running=True)
     return feeds
 
 
@@ -166,9 +159,9 @@ def build_server():
     can be returned directly. The launcher calls ``build_server()`` with
     no args and gets the FastMCP server back.
 
-    The launcher pre-warms all four substrate HealthFeedStates
-    (settings/context/progress/runtime_registry) so a freshly-booted
-    server reports WARMING_UP rather than FAILED. Oneiric's own
+    The launcher builds all four substrate HealthFeedStates
+    (settings/context/progress/runtime_registry) never-written — no
+    fabricated success cycle (Plan #16 Task 8). Oneiric's own
     ``/health`` body reports substrate feeds, so passing a settings file
     here is intentionally skipped.
 

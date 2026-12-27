@@ -12,21 +12,36 @@ REQ-HC-001/002/003:
 * ``HEALTH_FEED_HALFLIFE_SECONDS=60`` is the per-repo default; the
   pre-60s decay window is the soft-rollout safeguard against fresh
   server 503-flicker.
+
+Plan #16 Task 8 adds the caller-driven feed contract: ``settings`` /
+``context`` / ``progress`` have no producer process, so a feed that was
+never written is reported ``idle`` — excluded from the aggregate status
+and from the typed snapshot handed to the metrics helper — instead of
+being pre-warmed with a fabricated success cycle.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
+import re
 import tempfile
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastmcp import FastMCP
+from mcp_common.auth.context import seed_principal
+from mcp_common.auth.permissions import Permission
+from mcp_common.auth.principal import Principal
 from mcp_common.health.feed import HealthFeedState
 from starlette.testclient import TestClient
 
+from oneiric.mcp import server
+from oneiric.mcp.adapter_registry import OneiricAdapterRegistry
 from oneiric.mcp.config import (
     OneiricMCPAuthConfig,
     build_provider_factories,
@@ -36,6 +51,7 @@ from oneiric.mcp.server import (
     _aggregate_health_status,
     _record_feed_error,
     _record_feed_success,
+    _register_adapter_tools,
     _resolve_feeds,
     _resolve_health_halflife,
     build_mcp_server,
@@ -89,6 +105,58 @@ def _http_app(mcp: FastMCP):
     return mcp.http_app()
 
 
+def _healthy_signer_state() -> SimpleNamespace:
+    """Return a stub SignerFeedState the /health projection reads HEALTHY.
+
+    ``_aggregate_health_status`` only reads ``manifest.as_dict()``,
+    ``last_updated_timestamp``, ``cycles_total`` and ``errors_total`` off
+    the lifespan-owned singleton, so a stub keeps the aggregate
+    deterministic without touching the operator's signer keypair.
+    """
+    return SimpleNamespace(
+        manifest=SimpleNamespace(as_dict=lambda: {"key_count": 2, "pubkeys": []}),
+        last_updated_timestamp=time.time(),
+        cycles_total=1,
+        errors_total=0,
+    )
+
+
+def _report_server(
+    registry: OneiricAdapterRegistry,
+    feeds: dict[str, HealthFeedState],
+) -> FastMCP:
+    """Register the adapter tool group (incl. report_runtime) on a bare server."""
+    mcp = FastMCP(name="oneiric-health-e2e-report")
+    _register_adapter_tools(
+        mcp,
+        registry=registry,
+        service_name="oneiric",
+        feeds=feeds,
+    )
+    return mcp
+
+
+def _call_report(mcp: FastMCP, subject: str, **kwargs: Any) -> dict[str, Any]:
+    """Call the report tool with a seeded principal whose subject is *subject*."""
+    principal = Principal(
+        issuer="acme",
+        subject=subject,
+        permissions=frozenset(Permission),
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        raw_claims={},
+    )
+
+    async def _call() -> dict[str, Any]:
+        tool = await mcp.get_tool("oneiric_report_runtime")
+        return await tool.fn(**kwargs)
+
+    token = seed_principal(principal)
+    try:
+        return asyncio.run(_call())
+    finally:
+        token.var.reset(token)
+
+
 class TestHealthHalflifeDefault:
     """``HEALTH_FEED_HALFLIFE_SECONDS=60`` per Phase 1.4 REQ-HC-002."""
 
@@ -129,18 +197,25 @@ class TestHealthRouteReturns503OnDegraded:
             assert check["status"] == "healthy"
             assert check["healthy"] is True
 
-    def test_200_when_all_feeds_warming_up(self) -> None:
-        """Per plan: WARMING_UP returns 200 (warm-but-slow = serving)."""
+    def test_200_when_runtime_registry_is_warming_up(self) -> None:
+        """Per plan: WARMING_UP returns 200 (warm-but-slow = serving).
+
+        Only ``runtime_registry`` has a producer, so it is the only feed
+        that can warm up: cycled once, still empty. The caller-driven
+        feeds are never written here and report ``idle`` (Plan #16
+        Task 8) instead of dragging the aggregate to FAILED.
+        """
         feeds = _resolve_feeds(None)
-        # Pre-warm only bumps cycles_total + last_updated; entities_count
-        # stays at 0 -> WARMING_UP_EMPTY_FEED reason, status=WARMING_UP.
-        for f in feeds.values():
-            _record_feed_success(f, entities_count=0)
+        # One cycle with entities_count=0 -> WARMING_UP_EMPTY_FEED.
+        _record_feed_success(feeds["runtime_registry"], entities_count=0)
         client = TestClient(_http_app(_build_mcp(feeds=feeds)))
         resp = client.get("/health")
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "warming_up"
+        assert body["checks"]["runtime_registry"]["status"] == "warming_up"
+        for name in ("settings", "context", "progress"):
+            assert body["checks"][name]["status"] == "idle"
 
     def test_503_when_any_feed_has_recent_error(self) -> None:
         """The Phase 1 silent-200-degraded bug: must be 503 now."""
@@ -160,11 +235,13 @@ class TestHealthRouteReturns503OnDegraded:
     def test_503_when_feed_never_populated(self) -> None:
         """HNSW hardening: ingester claims to be running but never cycled.
 
-        This is the case the launch_mcp pre-warm in
-        ``scripts/launch_mcp.py`` exists to defeat; the test asserts the
-        raw aggregator flag (DEGRADED, 503) when pre-warm is skipped.
+        Since Plan #16 Task 8 removed the ``launch_mcp`` pre-warm this is
+        the truthful fresh-server state: ``runtime_registry`` is DEGRADED
+        (503) until the first ``oneiric_report_runtime`` call, while the
+        never-written caller-driven feeds are reported ``idle`` and stay
+        out of the aggregate.
         """
-        # No pre-warm; defaults have ingester_running=True but
+        # runtime_registry defaults to ingester_running=True with
         # cycles_total=0 -> FEED_NEVER_POPULATED -> DEGRADED -> 503.
         feeds = _resolve_feeds(None)
         client = TestClient(_http_app(_build_mcp(feeds=feeds)))
@@ -172,9 +249,20 @@ class TestHealthRouteReturns503OnDegraded:
         assert resp.status_code == 503
         body = resp.json()
         assert body["status"] == "degraded"
+        assert body["checks"]["runtime_registry"]["status"] == "degraded"
+        assert (
+            "feed_never_populated" in body["checks"]["runtime_registry"]["reason_codes"]
+        )
+        for name in ("settings", "context", "progress"):
+            assert body["checks"][name]["status"] == "idle"
 
     def test_503_when_ingester_not_running(self) -> None:
-        """Producer dead + empty feed = FAILED -> 503."""
+        """Producer dead + empty feed = FAILED -> 503.
+
+        The caller-driven feeds in this caller-supplied map were never
+        written, so they are ``idle`` (Plan #16 Task 8) and the FAILED
+        verdict comes from ``runtime_registry`` alone.
+        """
         feeds = {
             "settings": HealthFeedState(ingester_running=False),
             "context": HealthFeedState(ingester_running=False),
@@ -186,7 +274,10 @@ class TestHealthRouteReturns503OnDegraded:
         assert resp.status_code == 503
         body = resp.json()
         assert body["status"] == "failed"
-        assert "ingester_not_running" in body["checks"]["settings"]["reason_codes"]
+        assert (
+            "ingester_not_running" in body["checks"]["runtime_registry"]["reason_codes"]
+        )
+        assert body["checks"]["settings"]["status"] == "idle"
 
 
 class TestHealthSnapshotShape:
@@ -281,25 +372,28 @@ class TestOneiricGetHealthMcpTool:
             assert check["status"] == "healthy"
             assert check["healthy"] is True
 
-    def test_tool_reports_warming_up_for_fresh_server(self) -> None:
-        """A freshly-booted oneiric (pre-warm only) returns 200 + WARMING_UP."""
+    def test_tool_reports_idle_bucket_feeds_for_fresh_server(self) -> None:
+        """A freshly-booted oneiric: idle bucket feeds, degraded registry.
+
+        Plan #16 Task 8 replaced the pre-warmed WARMING_UP baseline: the
+        caller-driven feeds have never been written (idle, excluded from
+        the aggregate) and ``runtime_registry`` has never seen a report
+        (degraded / ``feed_never_populated``).
+        """
         feeds = _resolve_feeds(None)
-        for f in feeds.values():
-            _record_feed_success(f, entities_count=0)
         mcp = _build_mcp(feeds=feeds)
         tools = asyncio.run(mcp.list_tools())
         health_tool = next(t for t in tools if t.name == "oneiric_get_health")
         result = asyncio.run(health_tool.fn())
-        assert result["status"] == "warming_up"
-        # The substrate feeds are the ones that warm up. The signer feed
-        # is projected in separately from lifespan-owned state and
-        # carries its own verdict (its cycle credit is bumped at init,
-        # so it reports HEALTHY rather than WARMING_UP), so it is not
-        # part of this assertion.
-        for name in ("settings", "context", "progress", "runtime_registry"):
+        assert result["status"] == "degraded"
+        for name in ("settings", "context", "progress"):
             check = result["checks"][name]
-            assert check["status"] == "warming_up"
-            assert "warming_up_empty_feed" in check["reason_codes"]
+            assert check["status"] == "idle"
+            assert check["healthy"] is False
+            assert check["reason_codes"] == ["no_producer_caller_driven"]
+        runtime = result["checks"]["runtime_registry"]
+        assert runtime["status"] == "degraded"
+        assert "feed_never_populated" in runtime["reason_codes"]
 
 
 class TestHalflifeDecay:
@@ -386,3 +480,186 @@ class TestHealthMetrics:
         client.get("/health")
         metrics = generate_latest(_health_metrics_registry).decode()
         assert 'mcp_common_health_halflife_seconds{repo="oneiric"} 120.0' in metrics
+
+
+class TestCallerDrivenFeedTruthfulness:
+    """Plan #16 Task 8: caller-driven feeds report idle until written."""
+
+    def test_bucket_feeds_report_idle_after_metrics_and_without_raising(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Idle entries are spliced AFTER the typed snapshot reaches metrics."""
+        captured: dict[str, Any] = {}
+        monkeypatch.setattr(
+            server,
+            "update_health_metrics",
+            lambda **kw: captured.update(kw["snap"]),
+        )
+        code, body = server._aggregate_health_status(server._resolve_feeds())
+        for name in ("settings", "context", "progress"):
+            entry = body["checks"][name]
+            assert entry["status"] == "idle"
+            assert entry["reason_codes"] == ["no_producer_caller_driven"]
+            assert entry["last_updated_timestamp"] is None
+            assert entry["errors_total"] == 0
+            assert entry["entities_count"] == 0
+            assert entry["cycles_total"] == 0
+            assert entry["healthy"] is False
+            # The typed snapshot handed to the metrics helper has no
+            # idle entry: mcp-common reads ``verdict["status"].value``.
+            assert captured["checks"].get(name) is None
+        assert isinstance(code, int)
+
+    def test_resolve_feeds_none_uses_false_for_caller_driven_feeds(self) -> None:
+        """The default map matches ``_build_warm_feeds`` in the launcher."""
+        feeds = server._resolve_feeds(None)
+        assert feeds["runtime_registry"].ingester_running is True
+        assert all(
+            feeds[name].ingester_running is False
+            for name in ("settings", "context", "progress")
+        )
+        assert server.CALLER_DRIVEN_FEEDS == frozenset(
+            {"settings", "context", "progress"}
+        )
+
+    def test_error_only_caller_driven_feed_participates_instead_of_idle(self) -> None:
+        """An error bumps ``cycles_total``, so the feed is no longer idle."""
+        feeds = server._resolve_feeds(None)
+        server._record_feed_error(feeds["settings"])
+        assert feeds["settings"].cycles_total == 1
+
+        _code, body = server._aggregate_health_status(feeds)
+        entry = body["checks"]["settings"]
+        assert entry["status"] == "degraded"
+        assert "error_within_halflife" in entry["reason_codes"]
+        assert body["checks"]["context"]["status"] == "idle"
+
+    def test_idle_caller_driven_feeds_do_not_degrade_overall_health_or_metrics(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A populated runtime_registry + healthy signer stays HEALTHY/200."""
+        captured: dict[str, Any] = {}
+        monkeypatch.setattr(
+            server,
+            "update_health_metrics",
+            lambda **kw: captured.update(kw["snap"]),
+        )
+        monkeypatch.setattr(
+            server, "_get_signer_state_for_health", _healthy_signer_state
+        )
+        feeds = server._resolve_feeds(None)
+        server._record_feed_success(feeds["runtime_registry"], entities_count=4)
+
+        code, body = server._aggregate_health_status(feeds)
+        assert code == 200
+        assert body["status"] == "healthy"
+        assert body["checks"]["runtime_registry"]["status"] == "healthy"
+        assert body["checks"]["skills_signer"]["status"] == "healthy"
+        assert [
+            body["checks"][name]["status"]
+            for name in ("settings", "context", "progress")
+        ] == ["idle", "idle", "idle"]
+        # Metrics never see an idle status.
+        assert "idle" not in {
+            str(getattr(verdict["status"], "value", verdict["status"]))
+            for verdict in captured["checks"].values()
+        }
+
+    def test_runtime_registry_feed_degraded_until_first_report_then_healthy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The registry feed reflects reports since process start."""
+        monkeypatch.setattr(server, "_get_signer_state_for_health", lambda: None)
+        registry = OneiricAdapterRegistry(root=tmp_path)
+        feeds = server._resolve_feeds(None)
+        mcp = _report_server(registry, feeds)
+
+        code, body = server._aggregate_health_status(feeds)
+        assert code == 503
+        entry = body["checks"]["runtime_registry"]
+        assert entry["status"] == "degraded"
+        assert "feed_never_populated" in entry["reason_codes"]
+
+        result = _call_report(
+            mcp,
+            "mahavishnu",
+            domain="engine",
+            key="prefect",
+            provider="prefect",
+            runtime_facts={"version": "3.4.0"},
+            caller_component="mahavishnu",
+        )
+        assert result["success"] is True
+
+        code, body = server._aggregate_health_status(feeds)
+        assert code == 200
+        entry = body["checks"]["runtime_registry"]
+        assert entry["status"] == "healthy"
+        assert entry["entities_count"] > 0
+
+    def test_no_strict_health_parser_breaks_on_idle(self) -> None:
+        """No consumer rebuilds a typed enum from Oneiric's /health body.
+
+        ``idle`` is an Oneiric-local status string, not a
+        ``mcp_common.health.feed.StatusValue`` member, so a consumer that
+        rebuilt the enum from the wire (``StatusValue(entry["status"])``,
+        ``ReasonCode(...)``) or read ``entry["status"].value`` would raise
+        on an idle feed. The Task 8 audit found no such parser; this test
+        keeps it that way for Oneiric itself and — when the sibling repos
+        are checked out under ``~/Projects`` — for the four downstream
+        consumers, scanning only files that reference Oneiric's health
+        surface.
+        """
+        strict = re.compile(r"StatusValue\(|ReasonCode\(|\[\"status\"\]\.value")
+        oneiric_health = re.compile(r"8681|oneiric_get_health|oneiric.{0,40}/health")
+        skip_dirs = {
+            "tests",
+            "test",
+            "docs",
+            "examples",
+            "htmlcov",
+            "build",
+            "dist",
+            "node_modules",
+        }
+        oneiric_root = Path(__file__).resolve().parents[2]
+        roots = [oneiric_root]
+        projects = Path.home() / "Projects"
+        roots += [
+            projects / name
+            for name in ("mahavishnu", "akosha", "session-buddy", "crackerjack")
+            if (projects / name).is_dir()
+        ]
+        offenders: list[str] = []
+        for root in roots:
+            for dirpath, dirnames, filenames in os.walk(root):
+                # Prune in place so the walk never descends into a venv,
+                # a checkout's tests, or generated output.
+                dirnames[:] = sorted(
+                    name
+                    for name in dirnames
+                    if name not in skip_dirs and not name.startswith(".")
+                )
+                for filename in sorted(filenames):
+                    if not filename.endswith(".py"):
+                        continue
+                    path = Path(dirpath) / filename
+                    rel = path.relative_to(root)
+                    try:
+                        text = path.read_text(encoding="utf-8", errors="ignore")
+                    except OSError:  # pragma: no cover - unreadable file
+                        continue
+                    if root != oneiric_root and not oneiric_health.search(text):
+                        continue
+                    for lineno, raw_line in enumerate(text.splitlines(), 1):
+                        # Comments and prose about the pattern are not code.
+                        line = raw_line.strip()
+                        if line.startswith("#"):
+                            continue
+                        line = re.sub(r"\s#.*$", "", line)
+                        if strict.search(line):
+                            offenders.append(f"{root.name}/{rel}:{lineno}: {line}")
+        assert offenders == [], (
+            "strict /health parsers would raise on an idle feed:\n"
+            + "\n".join(offenders)
+        )

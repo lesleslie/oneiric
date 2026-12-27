@@ -9,11 +9,18 @@ loads auth via ``_load_auth_from_settings()`` (Phase 3).
 
 This test boots that wrapper as a subprocess and verifies REQ-CLI-XDG-001
 end-to-end: the XDG ``auth:`` block flows through to a running server
-bound on the configured port with ``/health=200``.
+bound on the configured port that answers ``/health``.
+
+Since Plan #16 Task 8 a freshly-booted process answers ``/health`` with a
+truthful 503: ``runtime_registry`` has no report yet (degraded /
+``feed_never_populated``) and the caller-driven feeds have never been
+written (idle). The production launchd wrapper accepts any HTTP status,
+so the server stays up; Task 14 owns the restart-and-push window.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -64,7 +71,8 @@ def test_wrapper_boots_oneiric_mcp_from_xdg(
     runs — see ``~/Library/LaunchAgents/com.mcp.oneiric.plist``) as a
     subprocess with a fixture ``$HOME`` + XDG layer. Asserts:
       - The server binds the configured port.
-      - ``/health`` returns 200.
+      - ``/health`` answers with the truthful fresh-process body: 503,
+        degraded ``runtime_registry``, idle caller-driven feeds.
 
     Auth-specific contract (``auth.providers`` round-trip, env-var
     overlay) is covered by unit tests in
@@ -138,11 +146,21 @@ def test_wrapper_boots_oneiric_mcp_from_xdg(
                 f"stderr=\n{err!r}"
             )
 
-        # /health is public (REQ-004). The exact body shape isn't pinned
-        # here — only the 200 status. Body assertions live in
-        # tests/integration/test_oneiric_mcp_e2e.py.
-        status, _ = _http_get(f"http://127.0.0.1:{test_port}/health")
-        assert status == 200, f"/health returned {status}, expected 200"
+        # /health is public (REQ-004). A freshly-booted process has made
+        # no runtime report and written no bucket, so the truthful answer
+        # is 503 with a degraded runtime_registry and idle caller-driven
+        # feeds (Plan #16 Task 8). Body assertions for the steady state
+        # live in tests/integration/test_health_e2e.py.
+        status, raw = _http_get(f"http://127.0.0.1:{test_port}/health")
+        assert status == 503, f"/health returned {status}, expected 503"
+        body = json.loads(raw)
+        assert body["status"] == "degraded"
+        assert body["checks"]["runtime_registry"]["status"] == "degraded"
+        assert (
+            "feed_never_populated" in body["checks"]["runtime_registry"]["reason_codes"]
+        )
+        for name in ("settings", "context", "progress"):
+            assert body["checks"][name]["status"] == "idle"
 
     finally:
         proc.terminate()

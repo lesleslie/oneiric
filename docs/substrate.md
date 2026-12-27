@@ -299,6 +299,79 @@ candidates from their own registrations, and
 `metadata["category"]` (falling back to `key` for an `adapter`-domain
 record written before that key existed).
 
+### 4.2 `/health` feed semantics
+
+`GET /health` and the `oneiric_get_health` MCP tool serve one body, built by
+`oneiric.mcp.server._aggregate_health_status` from the canonical
+`mcp_common.health.aggregator.aggregate_feed_states` roll-up. Since Plan #16
+Task 8 the feeds are truthful: nothing is pre-warmed with a cycle that never
+ran, and the launcher (`scripts/launch_mcp.py::_build_warm_feeds`) builds the
+same never-written shape as `_resolve_feeds(None)`, so both launch paths
+agree.
+
+| Feed | Producer | `ingester_running` | Never written |
+|---|---|---|---|
+| `settings` / `context` / `progress` | a caller of the matching write tool (`oneiric_write_*`) — caller-driven (`CALLER_DRIVEN_FEEDS`) | `False` | `idle` |
+| `runtime_registry` | `oneiric_report_runtime` | `True` | `degraded` / `feed_never_populated` |
+| `skills_signer` | the server lifespan, projected at probe time | `True` | n/a |
+
+**Idle (caller-driven only).** A caller-driven feed is *idle* only while it
+has never been written — `cycles_total == 0 and last_updated_timestamp is None`. While idle it is excluded from the aggregate status (and therefore
+from the HTTP code) and from the typed snapshot handed to
+`update_health_metrics`, then spliced into a copy of `checks`:
+
+```json
+{
+  "status": "idle",
+  "healthy": false,
+  "reason_codes": ["no_producer_caller_driven"],
+  "entities_count": 0,
+  "last_updated_timestamp": null,
+  "cycles_total": 0,
+  "errors_total": 0
+}
+```
+
+`healthy: false` on an idle entry is intentional — there is no producer to be
+healthy — and `idle` is an Oneiric-local status string, not a
+`mcp_common.health.feed.StatusValue` member. Metrics never carry it: the
+mcp-common metrics helper reads `verdict["status"].value`, so idle entries
+are added only after the metrics have been emitted on the typed snapshot.
+
+**Writes and errors participate.** A write records one cycle
+(`entities_count = 1`), after which the feed participates normally. An
+error-only feed participates too: `_record_feed_error` bumps `cycles_total`,
+so it is no longer never-written and reports `degraded` /
+`error_within_halflife` while the error is inside the halflife window.
+
+**Reads record nothing.** `oneiric_read_settings`, `oneiric_read_context`
+and `oneiric_read_progress` do not call the feed recorders: a read is not a
+producer cycle, and a read failure is not a feed error. Only the three write
+tools and `oneiric_report_runtime` mutate a feed.
+
+**`runtime_registry` is process-local.** It reflects
+`oneiric_report_runtime` calls since process start, not the persisted
+registry file. A fresh process therefore reports `degraded` /
+`feed_never_populated` (HTTP 503) until a component pushes again — Plan #16
+Task 14 restarts the pushing components, and Task 7's identity guards mean a
+component can only populate its own namespace. The feed is never pre-warmed.
+
+**Downstream consumers (Task 8 audit, 2026-12-27).** No consumer in
+mahavishnu, akosha, session-buddy or crackerjack rebuilds a `StatusValue` /
+`ReasonCode` from Oneiric's `/health` body, reads `entry["status"].value`,
+or aggregates `["healthy"]` over Oneiric's checks, so an `idle` entry breaks
+none of them — no strict parser needed updating. The consumers that do read
+Oneiric's health key on the HTTP status code alone: mahavishnu's
+`scripts/verify_bodai_mcp.sh` (probes `oneiric:8681`), mahavishnu's MCP
+registry health probe (`config/mcp/servers.yaml` →
+`http://localhost:8681/health`), and Oneiric's own `oneiric mcp health` CLI.
+Those see the intentional 503 between a restart and the first runtime
+report. Akosha, Session-Buddy and Crackerjack reach Oneiric only through
+their `mcp/oneiric_runtime.py` runtime push and do not parse its `/health`
+body. The guard test
+`tests/integration/test_health_e2e.py::TestCallerDrivenFeedTruthfulness::test_no_strict_health_parser_breaks_on_idle`
+re-runs the audit; Task 14's preflight re-checks it.
+
 ## 5. Migration from the old cross-component storage API
 
 The pre-2026-09 cross-component storage surface (the retired external

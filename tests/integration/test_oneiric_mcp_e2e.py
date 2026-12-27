@@ -211,11 +211,15 @@ def oneiric_mcp(tmp_path: Path) -> Any:
     store = SubstrateStore(root=tmp_path)
     adapter_registry = OneiricAdapterRegistry(root=tmp_path)
     feeds = {
-        "settings": HealthFeedState(ingester_running=True),
-        "context": HealthFeedState(ingester_running=True),
-        "progress": HealthFeedState(ingester_running=True),
-        # runtime_registry participates in the aggregate per R3 wiring fix
-        # (REQ-RCR-011); same default as production _resolve_feeds().
+        # Caller-driven feeds have no producer process (Plan #16 Task 8),
+        # so ingester_running=False — same default as production
+        # _resolve_feeds().
+        "settings": HealthFeedState(ingester_running=False),
+        "context": HealthFeedState(ingester_running=False),
+        "progress": HealthFeedState(ingester_running=False),
+        # runtime_registry has a producer (oneiric_report_runtime) and
+        # participates in the aggregate per R3 wiring fix (REQ-RCR-011);
+        # same default as production _resolve_feeds().
         "runtime_registry": HealthFeedState(ingester_running=True),
     }
 
@@ -238,6 +242,11 @@ def oneiric_mcp(tmp_path: Path) -> Any:
 
     class _EnteredClient:
         """Wraps TestClient so tests can ``with oneiric_mcp as client:``."""
+
+        def __init__(self) -> None:
+            # The live feed instances the server aggregates, so a test can
+            # assert on the same objects /health reads.
+            self.feeds = feeds
 
         def __enter__(self) -> TestClient:
             self._client = TestClient(mcp.http_app())
@@ -271,6 +280,69 @@ class TestHealthEndpoint:
             "progress",
             "runtime_registry",
         } <= set(body["checks"].keys())
+
+
+class TestCallerDrivenFeedCycles:
+    """Plan #16 Task 8: reads never cycle a feed; writes do."""
+
+    def test_bucket_read_tools_do_not_change_feed_cycles(
+        self, oneiric_mcp: Any
+    ) -> None:
+        """A read is not a producer cycle (and a read failure is not an error)."""
+        feeds = oneiric_mcp.feeds
+        with oneiric_mcp as client:
+            session_id = _init_session(client, "reader:probe")
+            for tool_name in (
+                "oneiric_read_settings",
+                "oneiric_read_context",
+                "oneiric_read_progress",
+            ):
+                status, body = _call_tool(
+                    client,
+                    tool_name=tool_name,
+                    arguments={},
+                    bearer="reader:probe",
+                    session_id=session_id,
+                )
+                assert status == 200
+                assert "error" not in body, f"{tool_name} failed: {body!r}"
+                assert not (body.get("result") or {}).get("isError"), (
+                    f"{tool_name} returned isError=True: {body!r}"
+                )
+        for name in ("settings", "context", "progress"):
+            assert feeds[name].cycles_total == 0
+            assert feeds[name].entities_count == 0
+            assert feeds[name].last_updated_timestamp is None
+            assert feeds[name].errors_total == 0
+
+    def test_bucket_write_makes_feed_participate_and_uses_same_instances(
+        self, oneiric_mcp: Any
+    ) -> None:
+        """A write cycles the very instance /health aggregates."""
+        feeds = oneiric_mcp.feeds
+        with oneiric_mcp as client:
+            session_id = _init_session(client, "operator:probe")
+            status, body = _call_tool(
+                client,
+                tool_name="oneiric_write_context",
+                arguments={"tenant_id": "acme", "version": "v1"},
+                bearer="operator:probe",
+                session_id=session_id,
+            )
+            health = client.get("/health")
+        assert status == 200
+        assert "error" not in body, f"write_context failed: {body!r}"
+        assert not (body.get("result") or {}).get("isError"), (
+            f"write_context returned isError=True: {body!r}"
+        )
+
+        assert feeds["context"].cycles_total == 1
+        assert feeds["context"].entities_count == 1
+        checks = health.json()["checks"]
+        assert checks["context"]["status"] == "healthy"
+        assert checks["context"]["cycles_total"] == 1
+        assert checks["settings"]["status"] == "idle"
+        assert checks["progress"]["status"] == "idle"
 
 
 class TestSubstrateE2E:
