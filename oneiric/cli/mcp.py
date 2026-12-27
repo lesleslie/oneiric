@@ -11,10 +11,10 @@ Auth wiring (REQ-006): config flows through ``oneiric.core.config.load_settings(
 (Plan 16 Task 3). Env vars (``ONEIRIC_AUTH_*``) overlay at
 :func:`_load_auth_from_settings` call time via
 :meth:`OneiricMCPAuthConfig.from_env` so the REQ-006 contract is
-preserved. The default :func:`_build_provider_factories` returns ``{}`` so
-the CLI can be exercised standalone; production environments wire their
-provider constructors (e.g. JWT, OIDC) in the settings loader before
-calling ``start``.
+preserved. ``start`` wires the provider factories from
+:func:`oneiric.mcp.config.build_provider_factories` — the same map
+``scripts/launch_mcp.py`` uses — so both entry points authenticate
+identically.
 
 2026-10-05 (XDG loader migration): the legacy ``~/.oneiric/settings.yaml``
 reader (``load_yaml_auth_section``) is dropped. The CLI now reads
@@ -31,20 +31,18 @@ import ipaddress
 import json
 import os
 import socket
-from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import typer
-from mcp_common.auth.identity import IdentityProviderSpec
-from mcp_common.auth.provider import IdentityProvider
 
 from oneiric.cli.base import ExitCode
 from oneiric.core.logging import get_logger
 from oneiric.mcp.config import (
     OneiricMCPAuthConfig,
+    build_provider_factories,
     load_auth_config,
 )
 
@@ -126,22 +124,6 @@ def _load_auth_from_settings() -> OneiricMCPAuthConfig:
         project_root=Path(__file__).resolve().parent.parent.parent,
     )
     return OneiricMCPAuthConfig.from_env(settings.auth.model_dump())
-
-
-def _build_provider_factories() -> dict[
-    str, Callable[[dict[str, Any]], IdentityProvider]
-]:
-    """Return the provider factory map wired into ``load_auth_config``.
-
-    Extension point: this stub returns ``{}`` so the ``start`` command
-    can be exercised in dev/CI without an operator-supplied provider.
-    Production deployments wire their JWT/OIDC/etc. constructors here
-    (or, more commonly, hand a pre-populated dict to ``start`` via the
-    settings loader). When ``auth.enabled=True`` and this returns
-    ``{}``, ``load_auth_config`` raises the documented ``RuntimeError`` —
-    by design: opt-in auth must never silently start without providers.
-    """
-    return {}
 
 
 def _build_processor_from_settings(
@@ -372,7 +354,7 @@ def mcp_start(
         raise typer.Exit(code=ExitCode.ERROR)
 
     auth_config = _load_auth_from_settings()
-    provider_factories = _build_provider_factories()
+    provider_factories = build_provider_factories()
     mcp_auth_config, mcp_providers = load_auth_config(
         auth_config, provider_factories=provider_factories
     )
@@ -610,8 +592,6 @@ def mcp_health(
 
 
 __all__ = [
-    "IdentityProviderSpec",
-    "_build_provider_factories",
     "_clear_pid_file",
     "_enforce_public_network_auth_safety",
     "_is_loopback_host",

@@ -14,15 +14,16 @@ from pathlib import Path
 
 import pytest
 import typer
+from mcp_common.auth.providers.local_token import LocalTokenIdentityProvider
 from typer.testing import CliRunner
 
 from oneiric.cli.mcp import (
-    _build_provider_factories,
     _enforce_public_network_auth_safety,
     _is_loopback_host,
     _load_auth_from_settings,
     mcp_app,
 )
+from oneiric.mcp.config import build_provider_factories
 
 
 def test_mcp_app_is_typer_with_four_subcommands() -> None:
@@ -43,9 +44,16 @@ def test_mcp_app_help_output_lists_subcommands() -> None:
         assert subcommand in output, f"missing '{subcommand}' in --help output"
 
 
-def test_build_provider_factories_returns_empty_dict() -> None:
-    """Default extension point returns ``{}``; production wires providers."""
-    assert _build_provider_factories() == {}
+def test_build_provider_factories_wires_local_token() -> None:
+    """``start`` wires the local-token factory owned by ``oneiric.mcp.config``."""
+    factories = build_provider_factories()
+    assert set(factories) == {"local_token"}
+    provider = factories["local_token"](
+        {"type": "local_token", "tokens_file": "~/t.json"}
+    )
+    assert isinstance(provider, LocalTokenIdentityProvider)
+    # mcp-common 0.40.0 keeps the path private; ``~`` must be expanded.
+    assert provider._tokens_file == Path("~/t.json").expanduser()
 
 
 def test_load_auth_from_settings_returns_disabled_when_no_layers(
@@ -173,9 +181,9 @@ class TestEnforcePublicNetworkAuthSafety:
 
 
 __all__ = [
-    "_build_provider_factories",
     "_enforce_public_network_auth_safety",
     "_is_loopback_host",
     "_load_auth_from_settings",
+    "build_provider_factories",
     "mcp_app",
 ]

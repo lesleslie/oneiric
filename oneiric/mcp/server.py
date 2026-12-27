@@ -3,7 +3,11 @@
 REQ-001 / REQ-002: single FastMCP server replaces the legacy aiohttp
 SubstrateHTTPServer and SchedulerHTTPServer. Auth is delegated to
 mcp-common's BearerTokenMiddleware; this module only declares the
-tool surface and per-tool permissions.
+tool surface and per-tool permissions. Auth is mandatory:
+:func:`build_mcp_server` refuses to start when it is disabled or when no
+provider is configured, and every ``@require_auth`` decorator states its
+own literal ``allow_anonymous`` value — ``True`` for all tools except
+``oneiric_report_runtime``, which is fail-closed.
 
 Public entrypoint: build_mcp_server(config, *, auth_config, providers,
 store=None, processor=None) -> fastmcp.FastMCP.
@@ -308,7 +312,6 @@ def _register_substrate_tools(
     store: SubstrateStore,
     feeds: dict[str, HealthFeedState],
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register the 6 substrate tools (3 reads + 3 writes).
 
@@ -322,7 +325,7 @@ def _register_substrate_tools(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_read_settings() -> dict[str, Any]:
         """Return the current settings record + history."""
@@ -351,7 +354,7 @@ def _register_substrate_tools(
     @require_auth(
         permission=Permission.WRITE,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_write_settings(
         version: str,
@@ -379,7 +382,7 @@ def _register_substrate_tools(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_read_context() -> dict[str, Any]:
         """Return the current ContextVersion per tenant + history."""
@@ -412,7 +415,7 @@ def _register_substrate_tools(
     @require_auth(
         permission=Permission.WRITE,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_write_context(
         tenant_id: str,
@@ -448,7 +451,7 @@ def _register_substrate_tools(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_read_progress() -> dict[str, Any]:
         """Return the progress snapshots per workflow."""
@@ -482,7 +485,7 @@ def _register_substrate_tools(
     @require_auth(
         permission=Permission.WRITE,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_write_progress(
         workflow_id: str,
@@ -521,7 +524,6 @@ def _register_scheduler_tools(
     *,
     processor: _ProcessorLike | None,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register the ``schedule_task`` MCP tool (T13).
 
@@ -559,7 +561,7 @@ def _register_scheduler_tools(
     @require_auth(
         permission=Permission.WRITE,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_schedule_task(
         workflow: str,
@@ -582,7 +584,6 @@ def _register_adapter_tools(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register the 8 ``adapter_registry`` + contract-info tools.
 
@@ -609,63 +610,52 @@ def _register_adapter_tools(
     surface those 3 substrate feeds; adapter health is observable through
     the ``oneiric_get_adapter_health`` tool itself.
     """
-    _register_contract_info_tool(
-        mcp, service_name=service_name, auth_enabled=auth_enabled
-    )
+    _register_contract_info_tool(mcp, service_name=service_name)
     _register_store_adapter_tool(
         mcp,
         registry=registry,
         service_name=service_name,
-        auth_enabled=auth_enabled,
     )
     _register_report_runtime_tool(
         mcp,
         registry=registry,
         service_name=service_name,
-        auth_enabled=auth_enabled,
     )
     _register_get_adapter_tool(
         mcp,
         registry=registry,
         service_name=service_name,
-        auth_enabled=auth_enabled,
     )
     _register_list_adapters_tool(
         mcp,
         registry=registry,
         service_name=service_name,
-        auth_enabled=auth_enabled,
     )
     _register_list_adapter_versions_tool(
         mcp,
         registry=registry,
         service_name=service_name,
-        auth_enabled=auth_enabled,
     )
     _register_validate_adapter_tool(
         mcp,
         registry=registry,
         service_name=service_name,
-        auth_enabled=auth_enabled,
     )
     _register_get_adapter_health_tool(
         mcp,
         registry=registry,
         service_name=service_name,
-        auth_enabled=auth_enabled,
     )
 
 
-def _register_contract_info_tool(
-    mcp: FastMCP, *, service_name: str, auth_enabled: bool
-) -> None:
+def _register_contract_info_tool(mcp: FastMCP, *, service_name: str) -> None:
     """Register ``oneiric_get_contract_info`` (static contract payload)."""
 
     @mcp.tool()
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_get_contract_info() -> dict[str, Any]:
         """Return the Oneiric MCP contract summary."""
@@ -712,7 +702,6 @@ def _register_store_adapter_tool(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register ``oneiric_store_adapter`` (catalog write)."""
 
@@ -720,7 +709,7 @@ def _register_store_adapter_tool(
     @require_auth(
         permission=Permission.WRITE,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_store_adapter(
         domain: str,
@@ -761,7 +750,6 @@ def _register_report_runtime_tool(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register ``oneiric_report_runtime`` (runtime facts publisher).
 
@@ -770,9 +758,10 @@ def _register_report_runtime_tool(
     etc.) are loopback-trusted because worst case is a malicious local
     process reading the registry. A write tool that mutates the
     catalog-of-truth is different — a malicious local process can poison
-    every component's runtime facts. Allow_anonymous=False overrides the
-    loopback-bypass that other tools inherit from allow_anonymous=not
-    auth_enabled.
+    every component's runtime facts. ``allow_anonymous=False`` is the
+    fail-closed exception to the literal ``allow_anonymous=True`` every
+    other tool carries; a presented principal's exact ``Permission`` is
+    still enforced on both paths.
     """
 
     @mcp.tool()
@@ -853,7 +842,6 @@ def _register_get_adapter_tool(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register ``oneiric_get_adapter`` (catalog lookup)."""
 
@@ -861,7 +849,7 @@ def _register_get_adapter_tool(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_get_adapter(
         domain: str,
@@ -886,7 +874,6 @@ def _register_list_adapters_tool(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register ``oneiric_list_adapters`` (catalog enumeration with filters)."""
 
@@ -894,7 +881,7 @@ def _register_list_adapters_tool(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_list_adapters(
         domain: str | None = None,
@@ -925,7 +912,6 @@ def _register_list_adapter_versions_tool(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register ``oneiric_list_adapter_versions`` (version history)."""
 
@@ -933,7 +919,7 @@ def _register_list_adapter_versions_tool(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_list_adapter_versions(
         domain: str,
@@ -960,7 +946,6 @@ def _register_validate_adapter_tool(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register ``oneiric_validate_adapter`` (factory + deps validation)."""
 
@@ -968,7 +953,7 @@ def _register_validate_adapter_tool(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_validate_adapter(
         domain: str,
@@ -991,7 +976,6 @@ def _register_get_adapter_health_tool(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register ``oneiric_get_adapter_health`` (probe + merge registry/runtime/health)."""
 
@@ -999,7 +983,7 @@ def _register_get_adapter_health_tool(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_get_adapter_health(
         domain: str,
@@ -1069,7 +1053,6 @@ def _register_health_tool(
     *,
     feeds: dict[str, HealthFeedState],
     service_name: str,
-    auth_enabled: bool,
 ) -> None:
     """Register the ``oneiric_get_health`` MCP tool (Phase 1.4, REQ-HC-001).
 
@@ -1083,7 +1066,7 @@ def _register_health_tool(
     @require_auth(
         permission=Permission.READ,
         service_name=service_name,
-        allow_anonymous=not auth_enabled,
+        allow_anonymous=True,
     )
     async def oneiric_get_health() -> dict[str, Any]:
         """Return the aggregated oneiric substrate health snapshot.
@@ -1120,15 +1103,17 @@ def build_mcp_server(
 
     Args:
         config: OneiricMCPConfig (or any object with a .name attribute).
-        auth_config: mcp-common AuthConfig. When auth_config.enabled is
-            False, no BearerTokenMiddleware is installed AND every
-            ``@require_auth`` decorator is given
-            ``allow_anonymous=True`` so substrate tools accept calls
-            without a Principal (loopback-trusted deployment model).
-            When ``True``, the middleware is wired and the decorators
-            reject anonymous callers via ``AuthenticationRequiredError``.
-        providers: provider name -> IdentityProvider map. Empty when
-            auth_config.enabled is False.
+        auth_config: mcp-common AuthConfig. Auth is mandatory: a disabled
+            ``auth_config`` raises ``RuntimeError`` before anything is
+            registered. When enabled, the BearerTokenMiddleware is wired
+            and each tool's ``@require_auth`` decorator carries its own
+            literal ``allow_anonymous`` value — ``True`` everywhere
+            except ``oneiric_report_runtime`` (``False``). A principal
+            that IS presented always has its exact ``Permission``
+            enforced, so ``allow_anonymous=True`` is not a bypass.
+        providers: provider name -> IdentityProvider map. Must be
+            non-empty: a server with auth enabled and no providers
+            raises ``RuntimeError`` naming the config files to fix.
         store: SubstrateStore instance. Created lazily here if not
             supplied.
         processor: scheduler processor. None is a wiring error and
@@ -1140,15 +1125,36 @@ def build_mcp_server(
             adapter_registry tool group. Created lazily here if not
             supplied (defaults to ``~/.oneiric/adapter_registry.json``).
     """
+    # Fail fast, separately and loudly, on the two ways a server could
+    # come up without authentication. Launchd KeepAlive would restart-loop
+    # on a raise, so the message names both config layers an operator can
+    # edit instead of leaving them to guess.
+    if not auth_config.enabled:
+        raise RuntimeError(
+            "Refusing to start: auth is disabled (auth.enabled is false). "
+            "Oneiric's MCP server no longer starts without auth — every "
+            "tool declares its own anonymous policy and "
+            "oneiric_report_runtime is fail-closed. Set auth.enabled=true "
+            "with a configured provider in ~/.config/oneiric/local.yaml "
+            "or settings/oneiric.yaml."
+        )
+    if not providers:
+        raise RuntimeError(
+            "Refusing to start: auth is enabled but no identity providers "
+            "are configured (auth.providers is empty). Configure at least "
+            "one provider — e.g. providers.local_token: {type: "
+            "local_token, tokens_file: ~/.oneiric/auth/tokens.json} — in "
+            "~/.config/oneiric/local.yaml or settings/oneiric.yaml."
+        )
+
     mcp = FastMCP(name=config.name)
 
-    if auth_config.enabled and providers:
-        mcp.add_middleware(
-            BearerTokenMiddleware(
-                auth_config=auth_config,
-                providers=providers,
-            )
+    mcp.add_middleware(
+        BearerTokenMiddleware(
+            auth_config=auth_config,
+            providers=providers,
         )
+    )
 
     resolved_store = _resolve_store(store)
     resolved_feeds = _resolve_feeds(health_feeds)
@@ -1171,19 +1177,16 @@ def build_mcp_server(
         store=resolved_store,
         feeds=resolved_feeds,
         service_name=auth_config.service_name,
-        auth_enabled=bool(auth_config.enabled),
     )
     _register_scheduler_tools(
         mcp,
         processor=resolved_processor,
         service_name=auth_config.service_name,
-        auth_enabled=bool(auth_config.enabled),
     )
     _register_adapter_tools(
         mcp,
         registry=resolved_adapter_registry,
         service_name=auth_config.service_name,
-        auth_enabled=bool(auth_config.enabled),
     )
     # Phase 3: register the server-published agents tools (oneiric-specialist
     # plus one per-domain specialist for every domain with >=2 providers).
@@ -1196,7 +1199,6 @@ def build_mcp_server(
         mcp,
         feeds=resolved_feeds,
         service_name=auth_config.service_name,
-        auth_enabled=bool(auth_config.enabled),
     )
 
     return mcp

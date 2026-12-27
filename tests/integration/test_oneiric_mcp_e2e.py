@@ -34,6 +34,7 @@ are the rejection-path tests (REQ-002, REQ-003) and the REQ-004 /health
 and REQ-005 oversize-payload tests — those are the contracts the
 pr-test-analyzer flagged as critical.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -94,6 +95,7 @@ class _FakeJWTProvider(IdentityProvider):
             perms.update(Permission)
         else:
             from mcp_common.auth.exceptions import TokenInvalidError
+
             raise TokenInvalidError(f"unknown role: {role}")
         return Principal(
             issuer="acme",
@@ -133,9 +135,7 @@ def _init_session(client: TestClient, bearer: str) -> str:
         },
     )
     session_id = (
-        init.headers.get("mcp-session-id")
-        or init.headers.get("Mcp-Session-Id")
-        or ""
+        init.headers.get("mcp-session-id") or init.headers.get("Mcp-Session-Id") or ""
     )
     return session_id
 
@@ -170,7 +170,7 @@ def _safe_json(resp: Any) -> Any:
     """Best-effort JSON decode — streamable-HTTP may return text/event-stream."""
     try:
         return resp.json()
-    except Exception:
+    except ValueError, TypeError:
         text = resp.text
         for line in text.splitlines():
             if line.startswith("data:"):
@@ -178,8 +178,8 @@ def _safe_json(resp: Any) -> Any:
 
                 try:
                     return _json.loads(line[5:].strip())
-                except Exception:
-                    continue
+                except ValueError:
+                    pass
         return {"raw": text}
 
 
@@ -202,10 +202,11 @@ def oneiric_mcp(tmp_path: Path) -> Any:
         enabled=True,
         default_provider="jwt",
         trusted_issuers=["acme"],
-        providers={"jwt": {"secret": "test-secret"}},
+        providers={"jwt": {"type": "jwt"}},
     )
     auth_config, providers = load_auth_config(
-        cfg, provider_factories={"jwt": lambda _: _FakeJWTProvider()},
+        cfg,
+        provider_factories={"jwt": lambda _: _FakeJWTProvider()},
     )
     store = SubstrateStore(root=tmp_path)
     adapter_registry = OneiricAdapterRegistry(root=tmp_path)
@@ -296,9 +297,7 @@ class TestSubstrateE2E:
     (serializable=True storage).
     """
 
-    def test_read_settings_with_operator_token(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_read_settings_with_operator_token(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             status, body = _call_tool(
@@ -327,6 +326,7 @@ class TestSubstrateE2E:
             payload = result["structuredContent"]
         else:
             import json as _json
+
             payload = _json.loads(result["content"][0]["text"])
         assert payload["current"] is None, (
             f"expected current=None (no settings written yet); got {payload!r}"
@@ -336,9 +336,7 @@ class TestSubstrateE2E:
         reason=CONTEXTVAR_PROPAGATION_BUG,
         strict=False,
     )
-    def test_write_settings_with_operator_token(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_write_settings_with_operator_token(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             status, body = _call_tool(
@@ -358,10 +356,9 @@ class TestSubstrateE2E:
             payload = result["structuredContent"]
         else:
             import json as _json
+
             payload = _json.loads(result["content"][0]["text"])
-        assert "record_id" in payload, (
-            f"missing 'record_id' in payload={payload!r}"
-        )
+        assert "record_id" in payload, f"missing 'record_id' in payload={payload!r}"
         assert payload.get("version") == "v1"
 
     def test_writer_without_permission_returns_auth_error(
@@ -395,25 +392,26 @@ class TestSubstrateE2E:
             f" body={body!r}"
         )
 
-    def test_no_token_returns_auth_error(
-        self, oneiric_mcp: Any
-    ) -> None:
-        """Anonymous tools/call must be rejected — REQ-002 safe default.
+    def test_no_token_follows_explicit_classification(self, oneiric_mcp: Any) -> None:
+        """Anonymous tools/call: allowed everywhere except the report tool.
 
-        Without a Bearer header, the middleware cannot seed a Principal
-        and the @require_auth decorator raises
-        ``AuthenticationRequiredError``. The error surfaces in the
-        JSON-RPC body (HTTP 200 from FastMCP streamable-HTTP).
+        Every tool carries a literal ``allow_anonymous`` value. Without a
+        Bearer header the middleware seeds no Principal, so
+        ``oneiric_read_settings`` (``allow_anonymous=True``) runs while
+        ``oneiric_report_runtime`` (``allow_anonymous=False``) raises
+        ``AuthenticationRequiredError``. Both surface in the JSON-RPC body
+        (HTTP 200 from FastMCP streamable-HTTP).
         """
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
-            resp = client.post(
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "mcp-session-id": session_id,
+            }
+            allowed = client.post(
                 "/mcp/",
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json, text/event-stream",
-                    "mcp-session-id": session_id,
-                },
+                headers=headers,
                 json={
                     "jsonrpc": "2.0",
                     "method": "tools/call",
@@ -421,15 +419,40 @@ class TestSubstrateE2E:
                     "id": 1,
                 },
             )
-        assert resp.status_code == 200
-        body = _safe_json(resp)
+            refused = client.post(
+                "/mcp/",
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "method": "tools/call",
+                    "params": {
+                        "name": "oneiric_report_runtime",
+                        "arguments": {
+                            "domain": "adapter",
+                            "key": "cache",
+                            "provider": "memory",
+                            "runtime_facts": {"version": "1.0.0"},
+                            "caller_component": "e2e",
+                        },
+                    },
+                    "id": 2,
+                },
+            )
+        assert allowed.status_code == 200
+        allowed_body = _safe_json(allowed)
+        assert "error" not in allowed_body, f"body={allowed_body!r}"
+        assert not (allowed_body.get("result") or {}).get("isError"), (
+            f"anonymous oneiric_read_settings must run; body={allowed_body!r}"
+        )
+        assert refused.status_code == 200
+        body = _safe_json(refused)
         assert "error" in body or (
             "result" in body
             and body["result"].get("isError")
             and "Authentication" in _text_of(body["result"])
         ), (
-            "anonymous tools/call must be rejected; expected JSON-RPC "
-            "error or isError=True with Authentication message."
+            "anonymous oneiric_report_runtime must be rejected; expected "
+            "JSON-RPC error or isError=True with Authentication message."
             f" body={body!r}"
         )
 
@@ -503,17 +526,14 @@ class TestAdapterRegistryE2E:
     def _assert_success(body: dict[str, Any], tool_name: str) -> None:
         result = body.get("result") or {}
         assert not result.get("isError"), (
-            f"{tool_name} returned isError=True: "
-            f"{_text_of(result)!r}"
+            f"{tool_name} returned isError=True: {_text_of(result)!r}"
         )
 
     @pytest.mark.xfail(
         reason=CONTEXTVAR_PROPAGATION_BUG,
         strict=False,
     )
-    def test_store_and_get_adapter_round_trip(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_store_and_get_adapter_round_trip(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             status, body = _call_tool(
@@ -561,9 +581,7 @@ class TestAdapterRegistryE2E:
         reason=CONTEXTVAR_PROPAGATION_BUG,
         strict=False,
     )
-    def test_get_adapter_missing_returns_success_false(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_get_adapter_missing_returns_success_false(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             status, body = _call_tool(
@@ -586,9 +604,7 @@ class TestAdapterRegistryE2E:
         reason=CONTEXTVAR_PROPAGATION_BUG,
         strict=False,
     )
-    def test_list_adapters_filters_by_domain(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_list_adapters_filters_by_domain(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             for spec in (
@@ -631,9 +647,7 @@ class TestAdapterRegistryE2E:
         reason=CONTEXTVAR_PROPAGATION_BUG,
         strict=False,
     )
-    def test_list_adapter_versions_after_update(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_list_adapter_versions_after_update(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             for version in ("1.0.0", "1.1.0", "2.0.0"):
@@ -645,9 +659,7 @@ class TestAdapterRegistryE2E:
                         "key": "cache",
                         "provider": "memory",
                         "version": version,
-                        "factory_path": (
-                            "oneiric.adapters.cache.MemoryCacheAdapter"
-                        ),
+                        "factory_path": ("oneiric.adapters.cache.MemoryCacheAdapter"),
                         "metadata": {"changelog": f"bump to {version}"},
                     },
                     bearer="operator:alice",
@@ -673,9 +685,7 @@ class TestAdapterRegistryE2E:
         reason=CONTEXTVAR_PROPAGATION_BUG,
         strict=False,
     )
-    def test_validate_adapter_for_known_factory(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_validate_adapter_for_known_factory(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             _call_tool(
@@ -753,9 +763,7 @@ class TestAdapterRegistryE2E:
         reason=CONTEXTVAR_PROPAGATION_BUG,
         strict=False,
     )
-    def test_get_adapter_health_records_last_check(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_get_adapter_health_records_last_check(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             _call_tool(
@@ -792,9 +800,7 @@ class TestAdapterRegistryE2E:
         reason=CONTEXTVAR_PROPAGATION_BUG,
         strict=False,
     )
-    def test_get_contract_info_lists_all_tool_groups(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_get_contract_info_lists_all_tool_groups(self, oneiric_mcp: Any) -> None:
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             status, body = _call_tool(
@@ -813,9 +819,7 @@ class TestAdapterRegistryE2E:
         assert "adapter_registry" in groups
         assert len(groups["adapter_registry"]) == 6
 
-    def test_store_adapter_reader_token_rejected(
-        self, oneiric_mcp: Any
-    ) -> None:
+    def test_store_adapter_reader_token_rejected(self, oneiric_mcp: Any) -> None:
         """Reader (READ only) must not be able to call store_adapter (WRITE).
 
         This rejection path works under FastMCP streamable-HTTP because
@@ -846,10 +850,13 @@ class TestAdapterRegistryE2E:
             f"JSON-RPC error or isError=True. body={body!r}"
         )
 
-    def test_no_token_adapter_tool_rejected(
-        self, oneiric_mcp: Any
-    ) -> None:
-        """Anonymous adapter_registry call must be rejected (REQ-002 default)."""
+    def test_no_token_adapter_read_allowed(self, oneiric_mcp: Any) -> None:
+        """Anonymous adapter_registry reads are allowed by classification.
+
+        Only ``oneiric_report_runtime`` is fail-closed; a presented
+        principal's exact ``Permission`` is still enforced (see the
+        reader-token test above).
+        """
         with oneiric_mcp as client:
             session_id = _init_session(client, "operator:alice")
             resp = client.post(
@@ -872,11 +879,9 @@ class TestAdapterRegistryE2E:
         assert resp.status_code == 200
         body = _safe_json(resp)
         result = body.get("result") or {}
-        assert "error" in body or (
-            result.get("isError") and "Authentication" in _text_of(result)
-        ), (
-            "anonymous oneiric_list_adapters must be rejected; expected "
-            f"JSON-RPC error or isError=True. body={body!r}"
+        assert "error" not in body, f"body={body!r}"
+        assert not result.get("isError"), (
+            f"anonymous oneiric_list_adapters must run; body={body!r}"
         )
 
     def test_tool_registration_oneiric_store_adapter(self) -> None:
@@ -904,7 +909,6 @@ class TestAdapterRegistryE2E:
             mcp,
             registry=registry,
             service_name="oneiric",
-            auth_enabled=True,
         )
 
         async def _seed_and_call() -> dict[str, Any]:
@@ -955,7 +959,6 @@ class TestAdapterRegistryE2E:
             mcp,
             registry=registry,
             service_name="oneiric",
-            auth_enabled=True,
         )
 
         async def _names() -> set[str]:
@@ -974,8 +977,7 @@ class TestAdapterRegistryE2E:
         }
         missing = expected - registered
         assert not missing, (
-            f"missing registered tools: {sorted(missing)!r}; "
-            f"got {sorted(registered)!r}"
+            f"missing registered tools: {sorted(missing)!r}; got {sorted(registered)!r}"
         )
 
     @staticmethod

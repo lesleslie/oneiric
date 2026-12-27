@@ -17,15 +17,21 @@ REQ-HC-001/002/003:
 from __future__ import annotations
 
 import asyncio
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastmcp import FastMCP
-from mcp_common.auth.config import AuthConfig
 from mcp_common.health.feed import HealthFeedState
 from starlette.testclient import TestClient
 
+from oneiric.mcp.config import (
+    OneiricMCPAuthConfig,
+    build_provider_factories,
+    load_auth_config,
+)
 from oneiric.mcp.server import (
     _aggregate_health_status,
     _record_feed_error,
@@ -47,13 +53,32 @@ def _build_mcp(*, feeds: dict[str, HealthFeedState]) -> FastMCP:
     """Build a real FastMCP server wired to the test-supplied feeds.
 
     Pass ``feeds`` explicitly so each test owns its lifecycle. Auth is
-    disabled so we can hit the tool surface without seeding a Principal
-    (the latent contextvar-propagation bug surfaces otherwise).
+    enabled — ``build_mcp_server`` refuses to start without it — with a
+    local-token provider whose registry file does not exist. No token is
+    verified here and ``oneiric_get_health`` is ``allow_anonymous=True``,
+    so the tool surface is reachable without seeding a Principal.
     """
+    auth_config, providers = load_auth_config(
+        OneiricMCPAuthConfig(
+            enabled=True,
+            service_name="oneiric",
+            default_provider="local_token",
+            trusted_issuers=["oneiric-local"],
+            providers={
+                "local_token": {
+                    "type": "local_token",
+                    "tokens_file": str(
+                        Path(tempfile.gettempdir()) / "oneiric-health-e2e-tokens.json"
+                    ),
+                }
+            },
+        ),
+        provider_factories=build_provider_factories(),
+    )
     return build_mcp_server(
         SimpleNamespace(name="oneiric-health-e2e"),
-        auth_config=AuthConfig(enabled=False, service_name="oneiric"),
-        providers={},
+        auth_config=auth_config,
+        providers=providers,
         processor=_StubProcessor(),
         health_feeds=feeds,
     )
@@ -169,10 +194,11 @@ class TestHealthSnapshotShape:
     The shape is::
 
         {
-          "status": "healthy" | "warming_up" | "degraded" | "failed",
-          "checks": {feed_name: {"status": ..., "healthy": bool,
-                                  "reason_codes": [str, ...]}},
-          "reason_codes": [str, ...],   # worst feed's codes
+            "status": "healthy" | "warming_up" | "degraded" | "failed",
+            "checks": {
+                feed_name: {"status": ..., "healthy": bool, "reason_codes": [str, ...]}
+            },
+            "reason_codes": [str, ...],  # worst feed's codes
         }
 
     All four substrate feeds (settings/context/progress/runtime_registry)
@@ -222,9 +248,10 @@ class TestHealthSnapshotShape:
         _status_code, snapshot = _aggregate_health_status(feeds)
         # JSON-encoded reason codes are plain strings (mcp-common uses
         # StrEnum); operators should not see ``ReasonCode.X`` literals.
-        for codes in [snapshot["reason_codes"], *(
-            c["reason_codes"] for c in snapshot["checks"].values()
-        )]:
+        for codes in [
+            snapshot["reason_codes"],
+            *(c["reason_codes"] for c in snapshot["checks"].values()),
+        ]:
             for code in codes:
                 assert isinstance(code, str)
 
@@ -290,10 +317,7 @@ class TestHalflifeDecay:
         status_code, snapshot = _aggregate_health_status(feeds)
         assert status_code == 503
         assert snapshot["status"] == "degraded"
-        assert (
-            "error_within_halflife"
-            in snapshot["checks"]["settings"]["reason_codes"]
-        )
+        assert "error_within_halflife" in snapshot["checks"]["settings"]["reason_codes"]
 
     def test_error_outside_halflife_decays_to_healthy(
         self, monkeypatch: pytest.MonkeyPatch
@@ -348,9 +372,7 @@ class TestHealthMetrics:
                 f"missing metric for {feed_name}: looked for {needle!r}"
             )
 
-    def test_halflife_metric_matches_env(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_halflife_metric_matches_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from prometheus_client import generate_latest
 
         from oneiric.mcp.server import _health_metrics_registry

@@ -171,15 +171,21 @@ def build_server():
     server reports WARMING_UP rather than FAILED. Oneiric's own
     ``/health`` body reports substrate feeds, so passing a settings file
     here is intentionally skipped.
+
+    Auth uses the same provider factories as ``oneiric mcp start``
+    (:func:`oneiric.mcp.config.build_provider_factories`). Auth is
+    mandatory: ``build_mcp_server`` raises when the resolved config
+    disables it or configures no provider, and launchd ``KeepAlive``
+    would restart-loop on that — so fix the YAML rather than the plist.
     """
     from oneiric.cli.mcp import _load_auth_from_settings
-    from oneiric.mcp.config import load_auth_config
+    from oneiric.mcp.config import build_provider_factories, load_auth_config
     from oneiric.mcp.server import build_mcp_server
 
     auth_config = _load_auth_from_settings()
     mcp_auth_config, mcp_providers = load_auth_config(
         auth_config,
-        provider_factories={},
+        provider_factories=build_provider_factories(),
     )
     processor = _build_processor()
     health_feeds = _build_warm_feeds()

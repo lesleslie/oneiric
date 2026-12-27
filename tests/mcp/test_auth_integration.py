@@ -1,7 +1,9 @@
 """End-to-end auth verification across all 7 substrate/scheduler tools.
 
 REQ-002: BearerTokenMiddleware is wired correctly.
-REQ-003: All substrate tools require auth.
+REQ-003: each tool's ``@require_auth`` classification is enforced — anonymous
+callers pass an ``allow_anonymous=True`` tool, a presented principal must
+hold the exact ``Permission``, and ``oneiric_report_runtime`` is fail-closed.
 REQ-004: /health is public, exempt from auth.
 
 Uses a fake JWT provider whose ``verify_token`` succeeds only when the
@@ -9,6 +11,7 @@ token matches a pre-registered pair. This mirrors how mcp-common's
 real JWT provider behaves; tests don't depend on a real JWT signing
 implementation.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -109,7 +112,7 @@ def _build_with_auth(tmp_path: Any, *, processor: Any = None) -> Any:
         enabled=True,
         default_provider="jwt",
         trusted_issuers=["acme"],
-        providers={"jwt": {"secret": "unused"}},
+        providers={"jwt": {"type": "jwt"}},
     )
     auth_config, providers = load_auth_config(
         cfg,
@@ -145,40 +148,43 @@ class TestHealthIsPublic:
         assert "settings" in body["checks"]
 
 
-class TestSubstrateReadsRequireReadPermission:
-    """REQ-003: reads require READ permission."""
+class TestAnonymousCallsFollowExplicitClassification:
+    """REQ-003: anonymous access is decided per tool, not per server.
 
-    def test_no_authorization_header_returns_auth_error(
-        self, tmp_path: Any
-    ) -> None:
-        """REQ-003 transport-boundary proof: an unauthenticated tools/call
-        over HTTP MUST be rejected before the tool function executes.
+    Every Oneiric tool carries a literal ``allow_anonymous`` value: ``True``
+    everywhere except ``oneiric_report_runtime``. A Principal that IS
+    presented still has its exact ``Permission`` enforced — see
+    ``TestSubstrateWritesRequireWritePermission`` below.
+    """
+
+    def test_anonymous_call_runs_except_on_the_report_tool(self, tmp_path: Any) -> None:
+        """Transport-boundary proof of the explicit classification.
 
         With mcp-common's ``include={'authorization'}`` fix in place,
-        ``BearerTokenMiddleware`` actually fires on HTTP. When no
-        Authorization header is present, the middleware passes through
-        (per its design — anonymous requests are the decorator's
-        responsibility). The ``@require_auth`` decorator then raises
+        ``BearerTokenMiddleware`` fires on HTTP, but with no Authorization
+        header it passes through — anonymous requests are the decorator's
+        responsibility. An ``allow_anonymous=True`` tool therefore runs,
+        while ``oneiric_report_runtime`` raises
         ``AuthenticationRequiredError``, which FastMCP's streamable-HTTP
-        transport wraps as ``ToolError`` and surfaces as a JSON-RPC
-        ``isError: true`` envelope.
+        transport wraps as a tool-level ``isError: true`` envelope.
 
         Important: FastMCP streamable-HTTP always returns HTTP 200 (the
-        JSON-RPC error lives in the response body). The middleware-layer
-        rejection signal is therefore the body content — the decorator's
-        safe-default ``Authentication required for <tool>`` message — NOT
-        an HTTP 401 status code. A future FastMCP change that surfaces
-        AuthError as a real 401 would surface as a status-code test
-        failure, which is the regression signal we want.
+        JSON-RPC error lives in the response body). The rejection signal
+        is therefore the body content — the decorator's safe-default
+        ``Authentication required for <tool>`` message — NOT an HTTP 401
+        status code. A future FastMCP change that surfaces AuthError as a
+        real 401 would surface as a status-code test failure, which is the
+        regression signal we want.
         """
         mcp = _build_with_auth(tmp_path)
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
         with TestClient(mcp.http_app()) as client:
             init = client.post(
                 "/mcp/",
-                headers={
-                    "Accept": "application/json, text/event-stream",
-                    "Content-Type": "application/json",
-                },
+                headers=headers,
                 json={
                     "jsonrpc": "2.0",
                     "method": "initialize",
@@ -191,13 +197,10 @@ class TestSubstrateReadsRequireReadPermission:
                 },
             )
             session_id = init.headers.get("mcp-session-id", "")
-            resp = client.post(
+            call_headers = {**headers, "mcp-session-id": session_id}
+            allowed = client.post(
                 "/mcp/",
-                headers={
-                    "mcp-session-id": session_id,
-                    "Accept": "application/json, text/event-stream",
-                    "Content-Type": "application/json",
-                },
+                headers=call_headers,
                 json={
                     "jsonrpc": "2.0",
                     "method": "tools/call",
@@ -205,14 +208,34 @@ class TestSubstrateReadsRequireReadPermission:
                     "id": 2,
                 },
             )
-        # FastMCP streamable-HTTP returns 200; the rejection is in the body.
-        assert resp.status_code == 200
-        body = resp.text
-        # Decorator's safe-default message proves @require_auth fired.
-        # NOT a middleware AuthError (those carry their own specific
-        # message; see test_invalid_token_rejected below).
-        assert "Authentication required for oneiric_read_settings" in body
-        assert '"isError":true' in body
+            refused = client.post(
+                "/mcp/",
+                headers=call_headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "method": "tools/call",
+                    "params": {
+                        "name": "oneiric_report_runtime",
+                        "arguments": {
+                            "domain": "adapter",
+                            "key": "cache",
+                            "provider": "memory",
+                            "runtime_facts": {"version": "1.0.0"},
+                            "caller_component": "t",
+                        },
+                    },
+                    "id": 3,
+                },
+            )
+        # FastMCP streamable-HTTP returns 200 either way.
+        assert allowed.status_code == 200
+        assert '"isError":true' not in allowed.text, allowed.text
+        assert refused.status_code == 200
+        # Decorator's safe-default message proves @require_auth fired on the
+        # fail-closed tool. NOT a middleware AuthError (those carry their own
+        # specific message; see test_invalid_token_rejected below).
+        assert "Authentication required for oneiric_report_runtime" in refused.text
+        assert '"isError":true' in refused.text
 
 
 class TestSubstrateWritesRequireWritePermission:
@@ -280,13 +303,11 @@ class TestSubstrateWritesRequireWritePermission:
             enabled=True,
             default_provider="jwt",
             trusted_issuers=["acme"],
-            providers={"jwt": {"secret": "unused"}},
+            providers={"jwt": {"type": "jwt"}},
         )
         auth_config, providers = load_auth_config(
             cfg,
-            provider_factories={
-                "jwt": lambda _: _FakeJWTProvider(secret="unused")
-            },
+            provider_factories={"jwt": lambda _: _FakeJWTProvider(secret="unused")},
         )
         store = SubstrateStore(root=tmp_path)
         feeds = {"settings": HealthFeedState()}
@@ -400,9 +421,7 @@ class TestTokenValidation:
         assert '"error"' in body
         assert '"isError":true' not in body
 
-    async def test_expired_token_accepted_documented_gap(
-        self, tmp_path: Any
-    ) -> None:
+    async def test_expired_token_accepted_documented_gap(self, tmp_path: Any) -> None:
         """Document the spec gap: BearerTokenMiddleware does NOT enforce
         ``expires_at`` — that's the provider's responsibility.
 
@@ -460,7 +479,7 @@ class TestTokenValidation:
             enabled=True,
             default_provider="jwt",
             trusted_issuers=["acme"],
-            providers={"jwt": {"secret": "unused"}},
+            providers={"jwt": {"type": "jwt"}},
         )
         auth_config, providers = load_auth_config(
             cfg,

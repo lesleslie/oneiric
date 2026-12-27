@@ -1,13 +1,15 @@
 """Tests for oneiric.mcp.server — build_mcp_server() + substrate tools.
 
 Asserts behavior the user observes:
-- when auth is enabled, tools gate
-- when disabled, tools are loopback-trusted: reads accept anonymous
-  callers, while the catalog-mutating write tool still requires auth
+- auth is mandatory: ``build_mcp_server`` refuses to start without it
+  (the fail-fast contract itself lives in tests/unit/test_auth_wiring.py)
+- every tool except the catalog-mutating runtime write accepts anonymous
+  callers by explicit classification; that one tool still requires auth
   (REQ-RCR-007)
 - T7-T12: read/write substrate tools register, render payloads, write records,
   enforce input validation
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -19,11 +21,14 @@ from fastmcp import FastMCP
 from mcp_common.auth.context import _principal_var
 from mcp_common.auth.permissions import Permission
 from mcp_common.auth.principal import Principal
-from mcp_common.auth.provider import IdentityProvider
 from mcp_common.health.feed import HealthFeedState
 from pydantic import ValidationError
 
-from oneiric.mcp.config import OneiricMCPAuthConfig, load_auth_config
+from oneiric.mcp.config import (
+    OneiricMCPAuthConfig,
+    build_provider_factories,
+    load_auth_config,
+)
 from oneiric.mcp.server import build_mcp_server
 from oneiric.mcp.store import SubstrateStore
 
@@ -33,13 +38,6 @@ class _StubConfig:
 
     def __init__(self, name: str = "oneiric"):
         self.name = name
-
-
-class _FakeProvider(IdentityProvider):
-    """IdentityProvider stub that always fails to verify (good enough for shape tests)."""
-
-    async def verify_token(self, token: str, *, expected_audience: str | None = None) -> Any:
-        raise NotImplementedError("stub")
 
 
 class _FakeProcessor:
@@ -76,26 +74,26 @@ def _seed_readwrite_principal() -> Any:
     return _principal_var.set(principal)
 
 
-@pytest.fixture
-def auth_disabled() -> OneiricMCPAuthConfig:
-    return OneiricMCPAuthConfig(enabled=False)
+def _load_auth(tmp_path: Any) -> tuple[Any, dict[str, Any]]:
+    """Auth-enabled local-token config; the tokens file never has to exist.
 
-
-@pytest.fixture
-def auth_enabled(monkeypatch: pytest.MonkeyPatch) -> OneiricMCPAuthConfig:
-    # mcp-common's AuthConfig validates a non-empty secret of >=32 chars
-    # when identity_providers are configured. Use the shared dev secret
-    # so the validator passes; tests don't actually call verify_token.
-    monkeypatch.setenv(
-        "BODAI_SHARED_SECRET", "test_secret_at_least_32_characters_long_xx"
-    )
+    ``build_mcp_server`` refuses to start with auth disabled or with no
+    providers, so every server built here is authenticated. The provider
+    constructor performs no I/O, and no test here verifies a token.
+    """
     cfg = OneiricMCPAuthConfig(
         enabled=True,
-        default_provider="stub",
-        trusted_issuers=["acme"],
-        providers={"stub": {}},
+        service_name="oneiric",
+        default_provider="local_token",
+        trusted_issuers=["oneiric-local"],
+        providers={
+            "local_token": {
+                "type": "local_token",
+                "tokens_file": str(tmp_path / "tokens.json"),
+            }
+        },
     )
-    return cfg
+    return load_auth_config(cfg, provider_factories=build_provider_factories())
 
 
 class TestBuildMcpServer:
@@ -103,12 +101,12 @@ class TestBuildMcpServer:
 
     pr-test-analyzer flagged the original `_middleware` introspection as
     fragile (renames in FastMCP would break the tests for cosmetic reasons).
-    These tests assert behavior the user observes: when auth is enabled,
-    tools gate; when disabled, tools raise AuthenticationRequiredError.
+    These tests assert behavior the user observes: reads accept anonymous
+    callers by explicit classification, and the runtime write tool does not.
     """
 
-    def test_returns_fastmcp_instance(self, auth_disabled: OneiricMCPAuthConfig) -> None:
-        auth_config, providers = load_auth_config(auth_disabled)
+    def test_returns_fastmcp_instance(self, tmp_path) -> None:
+        auth_config, providers = _load_auth(tmp_path)
         mcp = build_mcp_server(
             _StubConfig(),
             auth_config=auth_config,
@@ -118,70 +116,52 @@ class TestBuildMcpServer:
         # fastmcp.FastMCP exposes a `.name` attribute.
         assert mcp.name == "oneiric"
 
-    async def test_auth_enabled_gates_tools(
-        self, auth_enabled: OneiricMCPAuthConfig, tmp_path
-    ) -> None:
-        from mcp_common.auth.exceptions import AuthenticationRequiredError
+    async def test_anonymous_reads_are_allowed(self, tmp_path) -> None:
+        """Every tool except the runtime write is explicitly
+        ``allow_anonymous=True``, with or without a Principal in scope.
 
-        auth_config, providers = load_auth_config(
-            auth_enabled,
-            provider_factories={"stub": lambda _: _FakeProvider()},
-        )
-        store = SubstrateStore(root=tmp_path)
-        feeds = {"settings": HealthFeedState()}
-        mcp = build_mcp_server(
-            _StubConfig(), auth_config=auth_config, providers=providers,
-            store=store, processor=_FakeProcessor(), health_feeds=feeds,
-        )
-        tool = next(
-            t for t in await mcp.list_tools() if t.name == "oneiric_read_settings"
-        )
-        with pytest.raises(AuthenticationRequiredError):
-            await tool.fn()
-
-    async def test_auth_disabled_allows_anonymous_reads(
-        self, auth_disabled: OneiricMCPAuthConfig, tmp_path
-    ) -> None:
-        """Auth disabled is the loopback-trusted model: reads accept
-        anonymous callers.
-
-        With no middleware installed there is no Principal to read, so
-        requiring one would make every tool permanently unusable in the
-        loopback deployment. The carve-out is the catalog-mutating write
-        tool, which still requires auth — see the REQ-RCR-007 test below.
+        The loopback deployment model needs anonymous reads to work; the
+        carve-out is the catalog-mutating write tool, which still requires
+        auth — see the REQ-RCR-007 test below.
         """
-        auth_config, providers = load_auth_config(auth_disabled)
+        auth_config, providers = _load_auth(tmp_path)
         store = SubstrateStore(root=tmp_path)
         feeds = {"settings": HealthFeedState()}
         mcp = build_mcp_server(
-            _StubConfig(), auth_config=auth_config, providers=providers,
-            store=store, processor=_FakeProcessor(), health_feeds=feeds,
+            _StubConfig(),
+            auth_config=auth_config,
+            providers=providers,
+            store=store,
+            processor=_FakeProcessor(),
+            health_feeds=feeds,
         )
         tool = next(
             t for t in await mcp.list_tools() if t.name == "oneiric_read_settings"
         )
         assert await tool.fn() is not None
 
-    async def test_auth_disabled_still_gates_the_runtime_write_tool(
-        self, auth_disabled: OneiricMCPAuthConfig, tmp_path
-    ) -> None:
+    async def test_runtime_write_tool_still_requires_auth(self, tmp_path) -> None:
         """REQ-RCR-007: the one catalog-mutating write tool always
         requires auth.
 
         A read-only probe leaking to a malicious local process is an
         acceptable loopback risk; a write that poisons every component's
         runtime facts is not. That tool carries ``allow_anonymous=False``
-        regardless of the auth_enabled flag, so the loopback bypass the
-        other tools inherit does not apply to it.
+        while every other tool carries ``True``, so an anonymous caller
+        is refused here even though auth is enabled for the server.
         """
         from mcp_common.auth.exceptions import AuthenticationRequiredError
 
-        auth_config, providers = load_auth_config(auth_disabled)
+        auth_config, providers = _load_auth(tmp_path)
         store = SubstrateStore(root=tmp_path)
         feeds = {"settings": HealthFeedState()}
         mcp = build_mcp_server(
-            _StubConfig(), auth_config=auth_config, providers=providers,
-            store=store, processor=_FakeProcessor(), health_feeds=feeds,
+            _StubConfig(),
+            auth_config=auth_config,
+            providers=providers,
+            store=store,
+            processor=_FakeProcessor(),
+            health_feeds=feeds,
         )
         tool = next(
             t for t in await mcp.list_tools() if t.name == "oneiric_report_runtime"
@@ -201,19 +181,17 @@ class TestSubstrateTools:
 
     The test builds a server with all 3 feeds (settings/context/progress)
     and exercises the read + write paths through the registered tools.
-    Auth is disabled because we don't actually verify a token — we only
-    test the safe-default ``AuthenticationRequiredError`` for read_settings
-    once in TestBuildMcpServer above.
+    Auth is enabled (the server refuses to start otherwise) but no token
+    is ever verified — a seeded principal exercises the permission path.
     """
 
     def _build(
         self, tmp_path, *, processor: _FakeProcessor | None = None
     ) -> tuple[FastMCP, SubstrateStore, dict[str, HealthFeedState]]:
-        auth_config, providers = load_auth_config(OneiricMCPAuthConfig(enabled=False))
+        auth_config, providers = _load_auth(tmp_path)
         store = SubstrateStore(root=tmp_path)
         feeds = {
-            name: HealthFeedState()
-            for name in ("settings", "context", "progress")
+            name: HealthFeedState() for name in ("settings", "context", "progress")
         }
         mcp = build_mcp_server(
             _StubConfig(),
@@ -278,9 +256,7 @@ class TestSubstrateTools:
     async def test_write_settings_appends_and_records(self, tmp_path) -> None:
         mcp, store, feeds = self._build(tmp_path)
         fn = await self._tool(mcp, "oneiric_write_settings")
-        result = await self._with_principal(
-            fn(version="v1", source="test")
-        )
+        result = await self._with_principal(fn(version="v1", source="test"))
         assert isinstance(result["record_id"], str) and result["record_id"]
         assert result["version"] == "v1"
         bucket = store.read_settings()
@@ -293,9 +269,7 @@ class TestSubstrateTools:
         mcp, _, _ = self._build(tmp_path)
         fn = await self._tool(mcp, "oneiric_write_settings")
         with pytest.raises(ValidationError):
-            await self._with_principal(
-                fn(version="v1", metadata={"k": "x" * 1025})
-            )
+            await self._with_principal(fn(version="v1", metadata={"k": "x" * 1025}))
 
     # ----- T9: read_context -----
 
@@ -339,12 +313,8 @@ class TestSubstrateTools:
     async def test_write_context_appends_to_tenant(self, tmp_path) -> None:
         mcp, store, feeds = self._build(tmp_path)
         fn = await self._tool(mcp, "oneiric_write_context")
-        await self._with_principal(
-            fn(tenant_id="acme", version="v1")
-        )
-        await self._with_principal(
-            fn(tenant_id="acme", version="v2", kind="blueprint")
-        )
+        await self._with_principal(fn(tenant_id="acme", version="v1"))
+        await self._with_principal(fn(tenant_id="acme", version="v2", kind="blueprint"))
         bucket = store.read_context()
         tenant = bucket["tenants"]["acme"]
         assert len(tenant["history"]) == 2
@@ -418,20 +388,19 @@ class TestSubstrateTools:
 class TestSchedulerTool:
     """Tests for the ``schedule_task`` MCP tool (T13).
 
-    Auth is disabled in the build but ``@require_auth`` still demands a
-    Principal on the call (safe default — see TestBuildMcpServer). Use
-    ``_seed_readwrite_principal`` via ``_with_principal`` to seed the
-    WRITE permission required by the schedule_task decorator.
+    ``schedule_task`` is ``allow_anonymous=True`` like every non-report
+    tool, so a call without a Principal also runs. ``_with_principal``
+    seeds a READ+WRITE principal to exercise the permission path the
+    decorator enforces whenever a Principal IS presented.
     """
 
     def _build_with_processor(
         self, tmp_path, *, processor: _FakeProcessor | None
     ) -> FastMCP:
-        auth_config, providers = load_auth_config(OneiricMCPAuthConfig(enabled=False))
+        auth_config, providers = _load_auth(tmp_path)
         store = SubstrateStore(root=tmp_path)
         feeds = {
-            name: HealthFeedState()
-            for name in ("settings", "context", "progress")
+            name: HealthFeedState() for name in ("settings", "context", "progress")
         }
         return build_mcp_server(
             _StubConfig(),
@@ -472,7 +441,7 @@ class TestSchedulerTool:
         """silent-failure-hunter #1: explicit None processor must raise at
         startup rather than silently registering a tool that would 404
         at first call."""
-        auth_config, providers = load_auth_config(OneiricMCPAuthConfig(enabled=False))
+        auth_config, providers = _load_auth(tmp_path)
         store = SubstrateStore(root=tmp_path)
         feeds = {"settings": HealthFeedState()}
         with pytest.raises(RuntimeError, match="schedule_task requires a processor"):
@@ -498,14 +467,12 @@ class TestHealthRoute:
     a processor lets the test isolate the missing-route failure mode.
     """
 
-    async def test_health_returns_200_when_all_feeds_healthy(
-        self, tmp_path
-    ) -> None:
+    async def test_health_returns_200_when_all_feeds_healthy(self, tmp_path) -> None:
         from starlette.testclient import TestClient
 
         from oneiric.mcp.server import _record_feed_success
 
-        auth_config, providers = load_auth_config(OneiricMCPAuthConfig(enabled=False))
+        auth_config, providers = _load_auth(tmp_path)
         store = SubstrateStore(root=tmp_path)
         # mcp-common: a feed with ingester_running=True AND cycles_total >= 1
         # AND entities_count > 0 is HEALTHY. We use the production

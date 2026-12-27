@@ -165,6 +165,11 @@ token, its exact `Permission` set is still enforced on every tool: a
 write-only token calling a READ tool is rejected, and `allow_anonymous=True`
 is not a bypass.
 
+The classification is literal and per decorator — `allow_anonymous=True` on
+every tool except `oneiric_report_runtime` — so no server-wide flag can flip
+it. Tools registered through `mcp_common.agents_tools` carry no
+`@require_auth` decorator at all and are therefore always anonymous.
+
 Auth rejections surface as MCP errors inside an HTTP 200 body (`isError: true` or a JSON-RPC `error`), not as HTTP 401/403.
 
 ## Anonymous tools and tamperable declared fields
@@ -311,20 +316,22 @@ oneiric mcp stop --timeout 10
 
 ## Adding a custom identity provider
 
-The default `_build_provider_factories()` stub in
-`/Users/les/Projects/oneiric/oneiric/cli/mcp.py` returns `{}` so the CLI can
-be exercised standalone in dev/CI. Production deployments wire their JWT,
-OIDC, or other token-verifying constructors there (or hand a pre-populated
-dict to `start` via the settings loader).
+`oneiric.mcp.config.build_provider_factories()` returns the provider map
+both entry points wire — `oneiric mcp start` and `scripts/launch_mcp.py`.
+It ships exactly one factory, `local_token` (mcp-common's hashed loopback
+token registry).
 
 ### Extension point
 
-Edit `_build_provider_factories` in
-`/Users/les/Projects/oneiric/oneiric/cli/mcp.py`. The function returns a
+Edit `build_provider_factories` in
+`/Users/les/Projects/oneiric/oneiric/mcp/config.py`. The function returns a
 `dict[str, Callable[[dict[str, Any]], IdentityProvider]]` mapping
-`IdentityProviderSpec.name` → constructor. Each constructor accepts a
-dict of provider-specific config keys and returns an `IdentityProvider`
-instance.
+provider name → constructor. Each constructor accepts the raw
+`auth.providers.<name>` dict and returns an `IdentityProvider` instance,
+and must raise `ValueError` on a block it cannot honour.
+`load_auth_config()` requires every configured provider to have a factory,
+every factory to have a configured block, and each block to declare a
+`type` that `IdentityProviderSpec` accepts.
 
 ### Protocol
 
@@ -349,17 +356,17 @@ class MyCustomProvider:
 ### Wiring example
 
 ```python
-# In _build_provider_factories()
-def _build_provider_factories() -> dict[str, Callable[[dict[str, Any]], IdentityProvider]]:
+# In build_provider_factories()
+def build_provider_factories() -> dict[str, Callable[[dict[str, Any]], IdentityProvider]]:
     return {
-        "jwt": lambda cfg: JWTIdentityProvider(secret=cfg["secret"], issuer=cfg["issuer"]),
+        "local_token": _build_local_token_provider,
         "my-custom": lambda cfg: MyCustomProvider(config=cfg),
     }
 ```
 
-The settings loader resolves `auth.default_provider` against this dict at
-startup. `validate_auth_config()` raises when `auth.enabled=true` but
-`_build_provider_factories()` returns `{}` — by design: auth must never
-silently start without providers. Reference implementations of
+`load_auth_config()` resolves `auth.default_provider` against this dict at
+startup and raises `ValueError` when a configured provider has no factory,
+when a factory has no `auth.providers.<name>` block, or when
+`default_provider` names nothing configured. Reference implementations of
 `JWTIdentityProvider` and `AnthropicIdentityProvider` live in
 `/Users/les/Projects/mcp-common/mcp_common/auth/providers/`.

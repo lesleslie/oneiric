@@ -13,6 +13,7 @@ covered by the REQ-002/REQ-003 rejection-path tests in
 ``test_oneiric_mcp_e2e.py``; this file adds the runtime-facts
 success-path coverage that the wiring-discipline rule requires.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -64,7 +65,7 @@ def seeded_registry(tmp_root: Path) -> tuple[FastMCP, OneiricAdapterRegistry, Pa
         )
     )
     mcp = FastMCP(name="oneiric-report-runtime-e2e")
-    _register_adapter_tools(mcp, registry=registry, service_name="oneiric", auth_enabled=True)
+    _register_adapter_tools(mcp, registry=registry, service_name="oneiric")
     return mcp, registry, tmp_root
 
 
@@ -108,7 +109,10 @@ def test_oneiric_report_runtime_persists_runtime_facts(
 
     assert result["adapter_id"] == "adapter:memory:test"
     assert result["fact_count"] == 3
-    assert isinstance(result["payload_sha256"], str) and len(result["payload_sha256"]) == 12
+    assert (
+        isinstance(result["payload_sha256"], str)
+        and len(result["payload_sha256"]) == 12
+    )
 
     # Verify the on-disk file gained the runtime_facts field.
     payload = json.loads(registry_path.read_text())

@@ -79,9 +79,12 @@ def test_wrapper_boots_oneiric_mcp_from_xdg(
     fake_home.mkdir()
     xdg_dir = fake_home / ".config" / "oneiric"
     xdg_dir.mkdir(parents=True)
-    (xdg_dir / "local.yaml").write_text(
-        "auth:\n  enabled: false\n"
-    )
+    # Auth is mandatory: build_mcp_server refuses to start when it is
+    # disabled. The project layer (settings/oneiric.yaml) supplies the
+    # local_token provider; its tokens file does not exist under this fake
+    # HOME, which is fine — the provider constructor does no I/O and every
+    # token is rejected until one is minted.
+    (xdg_dir / "local.yaml").write_text("auth:\n  enabled: true\n")
 
     # Plant a stale legacy file. The CLI must NOT read this (Phase 3 cutover).
     legacy_dir = fake_home / ".oneiric"
