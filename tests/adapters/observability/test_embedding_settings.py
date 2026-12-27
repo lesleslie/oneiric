@@ -17,11 +17,11 @@ import httpx2 as httpx
 import numpy as np
 import pytest
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
-from oneiric.adapters.observability.embedding_settings import EmbeddingSettings
-from oneiric.adapters.observability.embeddings import EmbeddingService
 from oneiric.core.lifecycle import LifecycleError
 from oneiric.core.substrate_settings import SubstrateSettings
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.observability.embedding_settings import EmbeddingSettings
+from oneiric.observability.embeddings import EmbeddingService
 
 _ENV_PREFIX = "ONEIRIC__EMBEDDINGS__"
 

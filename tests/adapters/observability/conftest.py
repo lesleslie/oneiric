@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
-from oneiric.adapters.observability.models import TraceModel
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.observability.models import TraceModel
 
 
 @pytest.fixture

@@ -32,8 +32,6 @@ if TYPE_CHECKING:
     # Used as a string forward-ref on ``OneiricSettings.observability`` to
     # break the eager import cycle (see the docstring on
     # ``_default_otel_storage_settings`` below).
-    from oneiric.adapters.observability.settings import OTelStorageSettings
-
     # 2026-10-05: same lazy-forward pattern for ``OneiricSettings.auth`` —
     # eager import of oneiric.mcp.config pulls in oneiric.mcp.__init__, which
     # transitively imports mcp_common → oneiric.runtime.cache → this module
@@ -42,6 +40,7 @@ if TYPE_CHECKING:
     # ImportError unless the factory defers the import. See
     # docs/plans/2026-10-05-oneiric-cli-loader-xdg-migration.md (Phase 2).
     from oneiric.mcp.config import OneiricMCPAuthConfig
+    from oneiric.observability.settings import OTelStorageSettings
 
 
 def _default_otel_storage_settings() -> OTelStorageSettings:
@@ -52,7 +51,7 @@ def _default_otel_storage_settings() -> OTelStorageSettings:
     built). The eager import path would create a cycle:
 
         oneiric.core.config
-          -> oneiric.adapters.observability.settings
+          -> oneiric.observability.settings
           -> oneiric.adapters.__init__
           -> oneiric.adapters.bridge
           -> oneiric.core.config.LayerSettings   (still loading)
@@ -60,7 +59,7 @@ def _default_otel_storage_settings() -> OTelStorageSettings:
     The deferred import breaks the cycle because by the time
     ``default_factory`` runs, ``oneiric.core.config`` is fully loaded.
     """
-    from oneiric.adapters.observability.settings import OTelStorageSettings
+    from oneiric.observability.settings import OTelStorageSettings
 
     return OTelStorageSettings()
 
@@ -864,8 +863,6 @@ async def _maybe_await(value: Any) -> Any:
 # the only thing preventing the eager import was the *eager evaluation
 # during class body definition*. The eager evaluation at module-bottom
 # runs after the class body completes, so the cycle doesn't fire.
-from oneiric.adapters.observability.settings import OTelStorageSettings
-
 # 2026-10-05: same trick for ``OneiricSettings.auth``. Importing
 # ``OneiricMCPAuthConfig`` here is safe for the same reason: by module
 # bottom, ``oneiric.core.config`` is fully resolved and the only thing
@@ -873,5 +870,6 @@ from oneiric.adapters.observability.settings import OTelStorageSettings
 # → mcp_common → oneiric.runtime.cache → oneiric.core.config) runs AFTER
 # ``oneiric.core.config`` is loaded. REQ-CLI-XDG-002.
 from oneiric.mcp.config import OneiricMCPAuthConfig
+from oneiric.observability.settings import OTelStorageSettings
 
 OneiricSettings.model_rebuild()

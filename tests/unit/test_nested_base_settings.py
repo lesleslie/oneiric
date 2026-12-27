@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import pytest
 
-from oneiric.adapters.observability.settings import OTelStorageSettings
 from oneiric.core.config import OneiricSettings
+from oneiric.observability.settings import OTelStorageSettings
 
 
 def _clear_oneiric_env(monkeypatch: pytest.MonkeyPatch) -> None:

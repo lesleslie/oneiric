@@ -207,7 +207,7 @@ service:
 **Option B: Direct Storage with Oneiric Adapters** (Future)
 
 ```python
-# oneiric/adapters/observability/otel.py
+# oneiric/observability/otel.py
 class OTelStorageAdapter:
     """Store OTel data directly to databases."""
 

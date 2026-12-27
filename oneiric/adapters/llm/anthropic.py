@@ -39,11 +39,11 @@ class AnthropicLLMSettings(LLMBaseSettings):
     top_k: int = Field(default=-1)
 
 
-class AnthropicLLM(LLMBase):
+class AnthropicLLMAdapter(LLMBase):
     metadata = AdapterMetadata(
         category="llm",
         provider="anthropic",
-        factory="oneiric.adapters.llm.anthropic: AnthropicLLM",
+        factory="oneiric.adapters.llm.anthropic: AnthropicLLMAdapter",
         description="Anthropic Claude adapter with streaming, tool use, and extended thinking support",
         capabilities=[
             "chat_completion",

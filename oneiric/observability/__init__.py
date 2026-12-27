@@ -7,13 +7,13 @@ the embedding service without paying for pgvector.
 
 Use module-level access:
 
-    from oneiric.adapters.observability.embeddings import EmbeddingService
-    from oneiric.adapters.observability.otel import OTelStorageAdapter
+    from oneiric.observability.embeddings import EmbeddingService
+    from oneiric.observability.otel import OTelStorageAdapter
 
 Or use the names exported below via lazy attribute access:
 
-    from oneiric.adapters.observability import EmbeddingService  # works
-    from oneiric.adapters.observability import OTelStorageAdapter  # works
+    from oneiric.observability import EmbeddingService  # works
+    from oneiric.observability import OTelStorageAdapter  # works
 """
 
 from __future__ import annotations
@@ -29,24 +29,24 @@ __all__ = [
 
 
 if TYPE_CHECKING:
-    from oneiric.adapters.observability.embedding_settings import EmbeddingSettings
-    from oneiric.adapters.observability.embeddings import EmbeddingService
-    from oneiric.adapters.observability.otel import OTelStorageAdapter
-    from oneiric.adapters.observability.settings import OTelStorageSettings
+    from oneiric.observability.embedding_settings import EmbeddingSettings
+    from oneiric.observability.embeddings import EmbeddingService
+    from oneiric.observability.otel import OTelStorageAdapter
+    from oneiric.observability.settings import OTelStorageSettings
 
 
 _LAZY_EXPORTS = {
-    "OTelStorageAdapter": ("oneiric.adapters.observability.otel", "OTelStorageAdapter"),
+    "OTelStorageAdapter": ("oneiric.observability.otel", "OTelStorageAdapter"),
     "OTelStorageSettings": (
-        "oneiric.adapters.observability.settings",
+        "oneiric.observability.settings",
         "OTelStorageSettings",
     ),
     "EmbeddingService": (
-        "oneiric.adapters.observability.embeddings",
+        "oneiric.observability.embeddings",
         "EmbeddingService",
     ),
     "EmbeddingSettings": (
-        "oneiric.adapters.observability.embedding_settings",
+        "oneiric.observability.embedding_settings",
         "EmbeddingSettings",
     ),
 }
@@ -55,9 +55,9 @@ _LAZY_EXPORTS = {
 def __getattr__(name: str):
     """Lazily resolve submodule exports on first attribute access.
 
-    This keeps ``from oneiric.adapters.observability.embeddings import
+    This keeps ``from oneiric.observability.embeddings import
     EmbeddingService`` working as expected, AND also enables
-    ``from oneiric.adapters.observability import EmbeddingService``
+    ``from oneiric.observability import EmbeddingService``
     without forcing pgvector to load at package import time.
     """
     target = _LAZY_EXPORTS.get(name)

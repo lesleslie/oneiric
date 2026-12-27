@@ -16,9 +16,9 @@ from oneiric.adapters.metrics import (
     capture_adapter_state_metrics,
     record_adapter_request_metrics,
 )
-from oneiric.adapters.observability.embeddings import EmbeddingService
 from oneiric.adapters.queue.nats import NATSQueueAdapter, NATSQueueSettings
 from oneiric.adapters.storage.local import LocalStorageAdapter, LocalStorageSettings
+from oneiric.observability.embeddings import EmbeddingService
 
 
 class _Recorder:

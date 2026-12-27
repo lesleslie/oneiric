@@ -173,7 +173,7 @@ This gives you free env-var loading (`LLM_API_KEY=...`,
 `LLM_MODEL=...`), plus access to all of pydantic-settings' source
 machinery (YAML files via `YamlConfigSettingsSource`, secrets via
 `SecretsSettingsSource`, etc.) when needed. The precedent in
-Oneiric is `oneiric/adapters/observability/settings.py::OTelStorageSettings`.
+Oneiric is `oneiric/observability/settings.py::OTelStorageSettings`.
 
 ### Wire in `AdapterMetadata`
 
@@ -325,7 +325,7 @@ loading became a requirement, per §4), capability tags
 `["queue", "pubsub", "fanout"]` (line 79).
 
 For an adapter that uses `BaseSettings` for env-var loading, see
-`oneiric/adapters/observability/settings.py::OTelStorageSettings` —
+`oneiric/observability/settings.py::OTelStorageSettings` —
 it declares `env_prefix="ONEIRIC_OTEL_STORAGE_"` and inherits
 from `pydantic_settings.BaseSettings`.
 

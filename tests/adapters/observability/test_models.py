@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from oneiric.adapters.observability.models import (
+from oneiric.observability.models import (
     Base,
     LogModel,
     MetricModel,

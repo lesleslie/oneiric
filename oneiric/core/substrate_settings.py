@@ -5,7 +5,7 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
 
-from oneiric.adapters.observability.embedding_contract import (
+from oneiric.observability.embedding_contract import (
     FLEET_EMBEDDING_DIM,
     EmbeddingBackend,
 )

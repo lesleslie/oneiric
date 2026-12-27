@@ -4,9 +4,9 @@ import os
 
 import pytest
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
 from oneiric.core.config import OneiricSettings, load_settings
 from oneiric.core.substrate_settings import SubstrateSettings
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
 
 
 @pytest.fixture(autouse=True)

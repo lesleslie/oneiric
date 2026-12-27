@@ -54,13 +54,13 @@ from oneiric.adapters.embedding.openai_compatible import (
     OpenAICompatibleHTTPLeg,
     post_embedding_probe,
 )
-from oneiric.adapters.observability.embedding_contract import (
+from oneiric.core.lifecycle import LifecycleError
+from oneiric.observability.embedding_contract import (
     FLEET_EMBEDDING_DIM,
     FLEET_EMBEDDING_MODEL,
     FLEET_EMBEDDING_SPACE,
 )
-from oneiric.adapters.observability.embedding_settings import EmbeddingSettings
-from oneiric.core.lifecycle import LifecycleError
+from oneiric.observability.embedding_settings import EmbeddingSettings
 
 __all__ = [
     "FLEET_EMBEDDING_DIM",

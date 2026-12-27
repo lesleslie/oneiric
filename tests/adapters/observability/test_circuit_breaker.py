@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from oneiric.adapters.observability.circuit_breaker import (
+from oneiric.observability.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerOpenError,
 )

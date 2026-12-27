@@ -20,12 +20,12 @@ from typing import TYPE_CHECKING, Any
 __all__ = [
     "REASONING_EFFORT_LEVELS",
     "AllProvidersExhaustedError",
-    "AnthropicLLM",
+    "AnthropicLLMAdapter",
     "AnthropicLLMSettings",
     "BifrostLLMRouter",
     "BifrostLLMSettings",
     "CircuitBreaker",
-    "FallbackChain",
+    "FallbackChainAdapter",
     "LLMBase",
     "LLMBaseSettings",
     "LLMCapability",
@@ -39,7 +39,7 @@ __all__ = [
     "LLMStreamChunk",
     "LLMToolCall",
     "MessageRole",
-    "OpenAICompatibleProvider",
+    "OpenAICompatibleAdapter",
     "OpenAILLMAdapter",
     "OpenAILLMSettings",
     "ProviderConfig",
@@ -54,7 +54,7 @@ __all__ = [
 
 if TYPE_CHECKING:
     from oneiric.adapters.llm.anthropic import (
-        AnthropicLLM,
+        AnthropicLLMAdapter,
         AnthropicLLMSettings,
     )
     from oneiric.adapters.llm.bifrost import (
@@ -77,7 +77,7 @@ if TYPE_CHECKING:
     )
     from oneiric.adapters.llm.fallback import (
         CircuitBreaker,
-        FallbackChain,
+        FallbackChainAdapter,
     )
     from oneiric.adapters.llm.llm_interface import (
         LLMBase,
@@ -96,7 +96,7 @@ if TYPE_CHECKING:
         OpenAILLMAdapter,
         OpenAILLMSettings,
     )
-    from oneiric.adapters.llm.provider import OpenAICompatibleProvider
+    from oneiric.adapters.llm.provider import OpenAICompatibleAdapter
     from oneiric.adapters.llm.types import TaskType
 
 
@@ -105,12 +105,12 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "oneiric.adapters.llm.exceptions",
         "AllProvidersExhaustedError",
     ),
-    "AnthropicLLM": ("oneiric.adapters.llm.anthropic", "AnthropicLLM"),
+    "AnthropicLLMAdapter": ("oneiric.adapters.llm.anthropic", "AnthropicLLMAdapter"),
     "AnthropicLLMSettings": ("oneiric.adapters.llm.anthropic", "AnthropicLLMSettings"),
     "BifrostLLMRouter": ("oneiric.adapters.llm.bifrost", "BifrostLLMRouter"),
     "BifrostLLMSettings": ("oneiric.adapters.llm.bifrost", "BifrostLLMSettings"),
     "CircuitBreaker": ("oneiric.adapters.llm.fallback", "CircuitBreaker"),
-    "FallbackChain": ("oneiric.adapters.llm.fallback", "FallbackChain"),
+    "FallbackChainAdapter": ("oneiric.adapters.llm.fallback", "FallbackChainAdapter"),
     "LLMBase": ("oneiric.adapters.llm.llm_interface", "LLMBase"),
     "LLMBaseSettings": ("oneiric.adapters.llm.llm_interface", "LLMBaseSettings"),
     "LLMCapability": ("oneiric.adapters.llm.llm_interface", "LLMCapability"),
@@ -124,9 +124,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "LLMStreamChunk": ("oneiric.adapters.llm.llm_interface", "LLMStreamChunk"),
     "LLMToolCall": ("oneiric.adapters.llm.llm_interface", "LLMToolCall"),
     "MessageRole": ("oneiric.adapters.llm.llm_interface", "MessageRole"),
-    "OpenAICompatibleProvider": (
+    "OpenAICompatibleAdapter": (
         "oneiric.adapters.llm.provider",
-        "OpenAICompatibleProvider",
+        "OpenAICompatibleAdapter",
     ),
     "OpenAILLMAdapter": ("oneiric.adapters.llm.openai", "OpenAILLMAdapter"),
     "OpenAILLMSettings": ("oneiric.adapters.llm.openai", "OpenAILLMSettings"),

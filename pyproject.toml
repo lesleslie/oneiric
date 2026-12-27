@@ -287,6 +287,9 @@ max-complexity = 15
 # brittle (new SDK versions can raise new types) and noisy to maintain
 # across 19 sites. Logged + returns False/None is the documented pattern.
 "oneiric/adapters/**/*.py" = ["BLE001"]
+# The observability support modules moved from adapters/observability/ to
+# oneiric/observability/ (Plan 6 Phase 6 task 5) and keep the same allowance.
+"oneiric/observability/**/*.py" = ["BLE001"]
 
 [tool.crackerjack]
 # QA adapter timeouts (in seconds)

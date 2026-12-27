@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
-from oneiric.adapters.observability.migrations import (
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.observability.migrations import (
     create_ivfflat_index_if_ready,
     create_otel_schema,
 )

@@ -7,7 +7,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, DateTime, Float, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
 
 
 class Base(DeclarativeBase):

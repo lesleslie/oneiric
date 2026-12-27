@@ -23,8 +23,8 @@ from typing import Any
 
 import pytest
 
-from oneiric.adapters.observability.settings import OTelStorageSettings
 from oneiric.core.config import OneiricSettings
+from oneiric.observability.settings import OTelStorageSettings
 
 
 def test_an_unknown_observability_key_is_tolerated() -> None:

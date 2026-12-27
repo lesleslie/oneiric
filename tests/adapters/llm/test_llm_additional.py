@@ -76,7 +76,7 @@ def _mock_openai_module() -> MagicMock:
 
 class TestOpenAICompatibleProviderNoAuth:
     def test_constructor_uses_no_auth_headers_when_auth_disabled(self) -> None:
-        from oneiric.adapters.llm.provider import OpenAICompatibleProvider
+        from oneiric.adapters.llm.provider import OpenAICompatibleAdapter
 
         config = ProviderConfig(
             name="llama_server",
@@ -86,7 +86,7 @@ class TestOpenAICompatibleProviderNoAuth:
         mock_openai = _mock_openai_module()
 
         with patch.dict(sys.modules, {"openai": mock_openai}):
-            provider = OpenAICompatibleProvider(config)
+            provider = OpenAICompatibleAdapter(config)
 
         assert provider.name == "llama_server"
         mock_openai.AsyncOpenAI.assert_called_once_with(

@@ -3,7 +3,7 @@
 Single declaration of the index embedding space every Bodai component shares:
 the model, the width and the space id. The observability embedding service and
 storage/substrate settings resolve their defaults from here, and
-``oneiric.adapters.observability.embeddings`` re-exports the names so consumers
+``oneiric.observability.embeddings`` re-exports the names so consumers
 such as Akosha can adopt them from the module that owns the chain.
 """
 

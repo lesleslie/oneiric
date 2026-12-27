@@ -10,21 +10,21 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from structlog.stdlib import BoundLogger
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
-from oneiric.adapters.observability.errors import (
+from oneiric.core.lifecycle import get_logger
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.observability.errors import (
     InvalidEmbeddingError,
     InvalidSQLError,
     TraceNotFoundError,
 )
-from oneiric.adapters.observability.models import LogModel, MetricModel, TraceModel
-from oneiric.adapters.observability.monitoring import OTelMetrics
-from oneiric.adapters.observability.types import (
+from oneiric.observability.models import LogModel, MetricModel, TraceModel
+from oneiric.observability.monitoring import OTelMetrics
+from oneiric.observability.types import (
     LogEntry,
     MetricPoint,
     TraceContext,
     TraceResult,
 )
-from oneiric.core.lifecycle import get_logger
 
 
 class QueryService:
@@ -175,7 +175,7 @@ class QueryService:
                 for metric in metric_models
             ]
 
-            from oneiric.adapters.observability.types import TraceData
+            from oneiric.observability.types import TraceData
 
             trace_data = TraceData(
                 trace_id=trace_model.trace_id,

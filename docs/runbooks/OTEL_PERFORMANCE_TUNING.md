@@ -144,7 +144,7 @@ ivfflat.probes = 1  # Faster queries, less accuracy
 import asyncio
 import numpy as np
 from datetime import datetime, UTC
-from oneiric.adapters.observability.otel import OTelStorageAdapter
+from oneiric.observability.otel import OTelStorageAdapter
 
 async def load_test(num_traces=10000):
     adapter = OTelStorageAdapter(settings=...)
@@ -197,7 +197,7 @@ logging.getLogger("sqlalchemy.engine").setLevel(logging.INFO)
 The adapter exports metrics via Structlog:
 
 ```python
-from oneiric.adapters.observability.monitoring import OTelMetrics
+from oneiric.observability.monitoring import OTelMetrics
 
 metrics = adapter._query_service._metrics
 summary = metrics.get_metrics_summary()

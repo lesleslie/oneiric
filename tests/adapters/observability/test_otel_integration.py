@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, MagicMock
 import numpy as np
 import pytest
 
-from oneiric.adapters.observability.otel import OTelStorageAdapter
-from oneiric.adapters.observability.queries import QueryService
-from oneiric.adapters.observability.settings import OTelStorageSettings
+from oneiric.observability.otel import OTelStorageAdapter
+from oneiric.observability.queries import QueryService
+from oneiric.observability.settings import OTelStorageSettings
 
 
 class ConcreteOTelStorageAdapter(OTelStorageAdapter):

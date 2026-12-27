@@ -16,7 +16,7 @@ bus event per tool call paid it on the tool-call critical path, adding
 ~3.4 s to every MCP tool call before the model could see the result.
 
 The families now resolve their re-exports on first attribute access,
-matching the pattern already used by ``oneiric.adapters.observability``.
+matching the pattern already used by ``oneiric.observability``.
 Import *order* changes; behaviour does not -- the re-exported names
 still resolve to the same objects.
 """

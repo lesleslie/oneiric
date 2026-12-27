@@ -35,7 +35,7 @@ from oneiric.adapters.embedding.openai_compatible import (
     OpenAICompatibleBackend,
     OpenAICompatibleLegConfig,
 )
-from oneiric.adapters.observability.embedding_contract import (
+from oneiric.observability.embedding_contract import (
     FLEET_EMBEDDING_DIM,
     FLEET_EMBEDDING_MODEL,
     EmbeddingBackend,

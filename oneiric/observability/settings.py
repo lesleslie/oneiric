@@ -3,7 +3,7 @@ from __future__ import annotations
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
 
 
 class OTelStorageSettings(BaseSettings):

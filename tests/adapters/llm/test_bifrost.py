@@ -5,7 +5,7 @@ Phase 1 of the bifrost plan. Covers:
 - REQ-BIFROST-001: router metadata is registered in the catalog
 - REQ-BIFROST-002: resolve returns ``None`` when disabled
 - REQ-BIFROST-015: router is NOT a subclass of ``LLMBase``
-- REQ-BIFROST-019: ``AdapterMetadata`` shape matches the AnthropicLLM shape
+- REQ-BIFROST-019: ``AdapterMetadata`` shape matches the AnthropicLLMAdapter shape
 - REQ-BIFROST-020: ``LLMProvider`` → ``RouteKind`` mapping is explicit
 
 The parametrization is over all 8 ``LLMProvider`` values (the plan
@@ -67,7 +67,7 @@ def test_router_not_subclass_of_llmbase() -> None:
 
 
 def test_metadata_shape() -> None:
-    """AdapterMetadata fields match the AnthropicLLM reference shape."""
+    """AdapterMetadata fields match the AnthropicLLMAdapter reference shape."""
     m = BifrostLLMRouter.metadata
     assert m.category == "llm"
     assert m.provider == "bifrost"

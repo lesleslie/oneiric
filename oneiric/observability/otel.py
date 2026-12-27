@@ -8,11 +8,11 @@ from typing import Any
 
 from structlog.stdlib import BoundLogger
 
-from oneiric.adapters.observability.embeddings import EmbeddingService
-from oneiric.adapters.observability.models import TraceModel
-from oneiric.adapters.observability.queries import QueryService
-from oneiric.adapters.observability.settings import OTelStorageSettings
 from oneiric.core.lifecycle import get_logger
+from oneiric.observability.embeddings import EmbeddingService
+from oneiric.observability.models import TraceModel
+from oneiric.observability.queries import QueryService
+from oneiric.observability.settings import OTelStorageSettings
 
 
 class OTelStorageAdapter(ABC):
@@ -53,7 +53,7 @@ class OTelStorageAdapter(ABC):
 
             from sqlalchemy import text
 
-            from oneiric.adapters.observability.migrations import (
+            from oneiric.observability.migrations import (
                 create_ivfflat_index_if_ready,
             )
 
@@ -198,7 +198,7 @@ class OTelStorageAdapter(ABC):
             self._logger.error("dlq-insert-failed", error=str(dlq_exc))
 
     async def store_log(self, log: dict) -> None:
-        from oneiric.adapters.observability.models import LogModel
+        from oneiric.observability.models import LogModel
 
         try:
             log_model = LogModel(
@@ -231,7 +231,7 @@ class OTelStorageAdapter(ABC):
             raise
 
     async def store_metrics(self, metrics: list[dict]) -> None:
-        from oneiric.adapters.observability.models import MetricModel
+        from oneiric.observability.models import MetricModel
 
         try:
             metric_models = []
@@ -373,7 +373,7 @@ class OTelStorageAdapter(ABC):
         try:
             from sqlalchemy import select
 
-            from oneiric.adapters.observability.models import LogModel
+            from oneiric.observability.models import LogModel
 
             async with self._session_factory() as session:
                 query = select(LogModel).where(LogModel.trace_id == trace_id)

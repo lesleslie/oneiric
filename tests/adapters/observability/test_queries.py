@@ -7,14 +7,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
-from oneiric.adapters.observability.errors import (
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.observability.errors import (
     InvalidSQLError,
     QueryError,
     TraceNotFoundError,
 )
-from oneiric.adapters.observability.models import LogModel, MetricModel, TraceModel
-from oneiric.adapters.observability.queries import QueryService
+from oneiric.observability.models import LogModel, MetricModel, TraceModel
+from oneiric.observability.queries import QueryService
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ async def test_find_similar_traces_returns_results(sample_traces_with_embeddings
     """Test vector similarity search returns similar traces."""
     import numpy as np
 
-    from oneiric.adapters.observability.queries import QueryService
+    from oneiric.observability.queries import QueryService
 
     # Create QueryService with the sample session factory
     query_service = QueryService(session_factory=sample_traces_with_embeddings)
@@ -138,7 +138,7 @@ async def test_find_similar_traces_invalid_dimension(query_service):
     import numpy as np
     import pytest
 
-    from oneiric.adapters.observability.errors import InvalidEmbeddingError
+    from oneiric.observability.errors import InvalidEmbeddingError
 
     bad_embedding = np.random.rand(128)  # Wrong dimension
 
@@ -154,7 +154,7 @@ async def test_find_similar_traces_rejects_legacy_384_dimension(query_service):
     """The check uses the fleet width, so the retired 384 width is rejected."""
     import numpy as np
 
-    from oneiric.adapters.observability.errors import InvalidEmbeddingError
+    from oneiric.observability.errors import InvalidEmbeddingError
 
     with pytest.raises(
         InvalidEmbeddingError,

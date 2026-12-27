@@ -21,7 +21,7 @@ related:
 > **Source of truth**: `oneiric/adapters/storage/`,
 > `oneiric/adapters/database/`, `oneiric/adapters/cache/`,
 > `oneiric/adapters/queue/`, `oneiric/adapters/vector/`,
-> `oneiric/adapters/embedding/`, `oneiric/adapters/observability/`,
+> `oneiric/adapters/embedding/`, `oneiric/observability/`,
 > `oneiric/core/substrate_settings.py`, `oneiric/core/bridge.py`.
 
 The Oneiric **substrate** is the shared persistence and embedding

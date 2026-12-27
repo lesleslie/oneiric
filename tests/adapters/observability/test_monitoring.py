@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from oneiric.adapters.observability.monitoring import OTelMetrics
+from oneiric.observability.monitoring import OTelMetrics
 
 
 def test_record_query_metrics():

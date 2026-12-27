@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 import pytest
 import pytest_asyncio
 
-from oneiric.adapters.observability.migrations import create_otel_schema
-from oneiric.adapters.observability.otel import OTelStorageAdapter
-from oneiric.adapters.observability.settings import OTelStorageSettings
+from oneiric.observability.migrations import create_otel_schema
+from oneiric.observability.otel import OTelStorageAdapter
+from oneiric.observability.settings import OTelStorageSettings
 
 
 @pytest.fixture
@@ -209,7 +209,7 @@ async def test_store_trace_auto_flush_on_batch_size(otel_adapter):
         pytest.skip("PostgreSQL database not available - skipping integration test")
 
     # Create adapter with small batch size
-    from oneiric.adapters.observability.settings import OTelStorageSettings
+    from oneiric.observability.settings import OTelStorageSettings
 
     small_batch_settings = OTelStorageSettings(
         connection_string="postgresql://postgres:postgres@localhost:5432/otel_test",  # betterleaks:allow -- synthetic test input
@@ -262,7 +262,7 @@ async def test_store_trace_with_embedding(otel_adapter):
     """Test storing trace with generated embedding."""
     from datetime import datetime
 
-    from oneiric.adapters.observability.types import TraceData
+    from oneiric.observability.types import TraceData
 
     now = datetime.now(UTC).replace(tzinfo=None)
     trace = TraceData(
@@ -287,7 +287,7 @@ async def test_store_trace_with_embedding(otel_adapter):
     # Verify trace was stored with embedding
     from sqlalchemy import select
 
-    from oneiric.adapters.observability.models import TraceModel
+    from oneiric.observability.models import TraceModel
 
     async with otel_adapter._session_factory() as session:
         result = await session.execute(
@@ -297,7 +297,7 @@ async def test_store_trace_with_embedding(otel_adapter):
 
     assert stored_trace is not None
     assert stored_trace.embedding is not None
-    from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+    from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
 
     assert len(stored_trace.embedding) == FLEET_EMBEDDING_DIM
 
@@ -308,7 +308,7 @@ async def test_store_log_concrete_implementation(otel_adapter):
     """Test concrete store_log implementation."""
     from datetime import UTC, datetime
 
-    from oneiric.adapters.observability.models import LogModel
+    from oneiric.observability.models import LogModel
 
     log_data = {
         "trace_id": "trace-log-001",
@@ -348,7 +348,7 @@ async def test_store_metrics_concrete_implementation(otel_adapter):
     """Test concrete store_metrics implementation."""
     from datetime import UTC, datetime
 
-    from oneiric.adapters.observability.models import MetricModel
+    from oneiric.observability.models import MetricModel
 
     metrics_data = [
         {

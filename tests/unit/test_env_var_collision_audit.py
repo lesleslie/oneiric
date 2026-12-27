@@ -26,7 +26,6 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from oneiric.adapters.observability.settings import OTelStorageSettings
 from oneiric.core.config import (
     AppConfig,
     LayerSettings,
@@ -42,6 +41,7 @@ from oneiric.core.config import (
 )
 from oneiric.core.logging import LoggingConfig
 from oneiric.mcp.config import OneiricMCPAuthConfig
+from oneiric.observability.settings import OTelStorageSettings
 from tests.unit.test_pydantic_settings_precedence import _strip_oneiric_env
 
 # ---------------------------------------------------------------------------

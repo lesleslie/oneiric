@@ -3,7 +3,7 @@
 Focus areas:
 - oneiric/adapters/llm/openai.py (client init, chat, streaming, error handling)
 - oneiric/adapters/llm/anthropic.py (client init, chat, streaming, tool use, thinking)
-- oneiric/adapters/observability/otel.py (trace storage, flushing, queries)
+- oneiric/observability/otel.py (trace storage, flushing, queries)
 - oneiric/adapters/monitoring/sentry.py (DSN resolution, fingerprinting, context tags)
 """
 
@@ -1040,18 +1040,18 @@ class TestAnthropicLLMSettings:
 
 
 class TestAnthropicLLMInit:
-    """Coverage for AnthropicLLM constructor."""
+    """Coverage for AnthropicLLMAdapter constructor."""
 
     def test_init_default(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM()
+        adapter = AnthropicLLMAdapter()
         assert adapter.settings.model == "claude-sonnet-4-20250514"
 
     def test_init_with_kwargs(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(
+        adapter = AnthropicLLMAdapter(
             anthropic_api_key=SecretStr("sk-ant-123"),
             model="claude-opus-4-20250514",
             temperature=0.3,
@@ -1062,11 +1062,11 @@ class TestAnthropicLLMInit:
         assert adapter.settings.max_tokens == 8192
 
     def test_metadata(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        assert AnthropicLLM.metadata.category == "llm"
-        assert AnthropicLLM.metadata.provider == "anthropic"
-        assert "extended_thinking" in AnthropicLLM.metadata.capabilities
+        assert AnthropicLLMAdapter.metadata.category == "llm"
+        assert AnthropicLLMAdapter.metadata.provider == "anthropic"
+        assert "extended_thinking" in AnthropicLLMAdapter.metadata.capabilities
 
 
 class TestAnthropicCreateClient:
@@ -1074,9 +1074,9 @@ class TestAnthropicCreateClient:
 
     @pytest.mark.asyncio
     async def test_create_client_success(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_anthropic = MagicMock()
         mock_client = AsyncMock()
         mock_anthropic.AsyncAnthropic.return_value = mock_client
@@ -1088,9 +1088,9 @@ class TestAnthropicCreateClient:
 
     @pytest.mark.asyncio
     async def test_create_client_missing_package(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
 
         def _import_error(name: str, *args: Any, **kwargs: Any) -> Any:
             if name == "anthropic":
@@ -1103,9 +1103,9 @@ class TestAnthropicCreateClient:
 
     @pytest.mark.asyncio
     async def test_create_client_no_api_key(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM()
+        adapter = AnthropicLLMAdapter()
         mock_anthropic = MagicMock()
 
         with patch.dict("sys.modules", {"anthropic": mock_anthropic}):
@@ -1114,9 +1114,9 @@ class TestAnthropicCreateClient:
 
     @pytest.mark.asyncio
     async def test_create_client_uses_fallback_key(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(api_key=SecretStr("sk-fallback"))
+        adapter = AnthropicLLMAdapter(api_key=SecretStr("sk-fallback"))
         mock_anthropic = MagicMock()
         mock_client = AsyncMock()
         mock_anthropic.AsyncAnthropic.return_value = mock_client
@@ -1133,9 +1133,9 @@ class TestAnthropicInitMethod:
 
     @pytest.mark.asyncio
     async def test_init_success(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_client = AsyncMock()
         mock_anthropic = MagicMock()
         mock_anthropic.AsyncAnthropic.return_value = mock_client
@@ -1146,9 +1146,9 @@ class TestAnthropicInitMethod:
 
     @pytest.mark.asyncio
     async def test_init_failure(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM()
+        adapter = AnthropicLLMAdapter()
 
         def _import_error(name: str, *args: Any, **kwargs: Any) -> Any:
             if name == "anthropic":
@@ -1165,18 +1165,18 @@ class TestAnthropicHealth:
 
     @pytest.mark.asyncio
     async def test_health_success(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         adapter._client = MagicMock()
         result = await adapter.health()
         assert result is True
 
     @pytest.mark.asyncio
     async def test_health_catches_exception(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         adapter._client = None
 
         def _import_error(name: str, *args: Any, **kwargs: Any) -> Any:
@@ -1194,9 +1194,9 @@ class TestAnthropicCleanup:
 
     @pytest.mark.asyncio
     async def test_cleanup_with_client(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_client = AsyncMock()
         adapter._client = mock_client
 
@@ -1206,17 +1206,17 @@ class TestAnthropicCleanup:
 
     @pytest.mark.asyncio
     async def test_cleanup_without_client(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM()
+        adapter = AnthropicLLMAdapter()
         adapter._client = None
         await adapter.cleanup()
 
     @pytest.mark.asyncio
     async def test_cleanup_client_without_close(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_client = object()
         adapter._client = mock_client
 
@@ -1225,9 +1225,9 @@ class TestAnthropicCleanup:
 
     @pytest.mark.asyncio
     async def test_cleanup_error(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_client = AsyncMock()
         mock_client.close.side_effect = RuntimeError("Close failed")
         adapter._client = mock_client
@@ -1263,9 +1263,9 @@ class TestAnthropicChat:
 
     @pytest.mark.asyncio
     async def test_chat_success(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_client = AsyncMock()
         mock_client.messages.create = AsyncMock(return_value=self._make_mock_response())
         adapter._client = mock_client
@@ -1284,9 +1284,9 @@ class TestAnthropicChat:
 
     @pytest.mark.asyncio
     async def test_chat_with_system_message(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_client = AsyncMock()
         mock_client.messages.create = AsyncMock(return_value=self._make_mock_response())
         adapter._client = mock_client
@@ -1306,9 +1306,9 @@ class TestAnthropicChat:
 
     @pytest.mark.asyncio
     async def test_chat_api_error(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_client = AsyncMock()
         mock_client.messages.create = AsyncMock(side_effect=Exception("API Error"))
         adapter._client = mock_client
@@ -1324,9 +1324,9 @@ class TestAnthropicChat:
 
     @pytest.mark.asyncio
     async def test_chat_with_tool_use_response(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         response = self._make_mock_response()
         tool_block = MagicMock(spec=["id", "name", "input", "tool_use"])
         tool_block.tool_use = True
@@ -1351,9 +1351,9 @@ class TestAnthropicChat:
 
     @pytest.mark.asyncio
     async def test_chat_with_mixed_content_blocks(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         response = self._make_mock_response(content="")
         text_block = MagicMock(spec=["text", "tool_use"])
         text_block.text = "Here is the result"
@@ -1381,9 +1381,9 @@ class TestAnthropicChat:
 
     @pytest.mark.asyncio
     async def test_chat_no_usage(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         response = self._make_mock_response()
         del response.usage
 
@@ -1404,9 +1404,9 @@ class TestAnthropicChat:
 
     @pytest.mark.asyncio
     async def test_chat_with_thinking_enabled(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(
+        adapter = AnthropicLLMAdapter(
             anthropic_api_key=SecretStr("sk-ant-test"),
             thinking_enabled=True,
             thinking_budget_tokens=15000,
@@ -1429,9 +1429,9 @@ class TestAnthropicChat:
 
     @pytest.mark.asyncio
     async def test_chat_with_top_k_and_top_p(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(
+        adapter = AnthropicLLMAdapter(
             anthropic_api_key=SecretStr("sk-ant-test"),
             top_p=0.8,
             top_k=50,
@@ -1456,9 +1456,9 @@ class TestAnthropicExtractMethods:
     """Coverage for _extract_system_message, _extract_response_content, _extract_token_usage."""
 
     def test_extract_system_message_with_system(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         system, msgs = adapter._extract_system_message(
             [
                 {"role": "system", "content": "Be helpful"},
@@ -1470,9 +1470,9 @@ class TestAnthropicExtractMethods:
         assert msgs[0]["role"] == "user"
 
     def test_extract_system_message_no_system(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         system, msgs = adapter._extract_system_message(
             [
                 {"role": "user", "content": "Hi"},
@@ -1482,9 +1482,9 @@ class TestAnthropicExtractMethods:
         assert len(msgs) == 1
 
     def test_extract_response_content_text_only(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         response = MagicMock()
         block = MagicMock()
         block.text = "Hello"
@@ -1496,9 +1496,9 @@ class TestAnthropicExtractMethods:
         assert tool_calls is None
 
     def test_extract_token_usage_with_usage(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         response = MagicMock()
         response.usage.input_tokens = 10
         response.usage.output_tokens = 5
@@ -1509,9 +1509,9 @@ class TestAnthropicExtractMethods:
         assert t == 15
 
     def test_extract_token_usage_no_usage(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         response = MagicMock()
         del response.usage
 
@@ -1525,9 +1525,9 @@ class TestAnthropicFormatTools:
     """Coverage for _format_anthropic_tools."""
 
     def test_format_openai_style_tools(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         tools = [
             {
                 "type": "function",
@@ -1545,9 +1545,9 @@ class TestAnthropicFormatTools:
         assert result[0]["input_schema"] == {"type": "object"}
 
     def test_format_anthropic_style_tools(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         tools = [
             {
                 "name": "calc",
@@ -1563,9 +1563,9 @@ class TestAnthropicBuildChatRequestParams:
     """Coverage for _build_chat_request_params."""
 
     def test_with_tools(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         params = adapter._build_chat_request_params(
             [{"role": "user", "content": "Hi"}],
             "claude-sonnet-4-20250514",
@@ -1577,9 +1577,9 @@ class TestAnthropicBuildChatRequestParams:
         assert len(params["tools"]) == 1
 
     def test_extra_kwargs_passed_through(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         params = adapter._build_chat_request_params(
             [{"role": "user", "content": "Hi"}],
             "claude-sonnet-4-20250514",
@@ -1590,9 +1590,9 @@ class TestAnthropicBuildChatRequestParams:
         assert params["metadata"] == {"key": "value"}
 
     def test_default_top_p_and_top_k_excluded(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         params = adapter._build_chat_request_params(
             [{"role": "user", "content": "Hi"}],
             "claude-sonnet-4-20250514",
@@ -1608,9 +1608,9 @@ class TestAnthropicStreaming:
 
     @pytest.mark.asyncio
     async def test_chat_stream_success(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
 
         mock_stream = AsyncMock()
         mock_stream.__aenter__ = AsyncMock(return_value=mock_stream)
@@ -1645,9 +1645,9 @@ class TestAnthropicStreaming:
 
     @pytest.mark.asyncio
     async def test_chat_stream_error(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
 
         mock_stream = AsyncMock()
         mock_stream.__aenter__ = AsyncMock(side_effect=Exception("Stream broken"))
@@ -1669,9 +1669,9 @@ class TestAnthropicStreaming:
 
     @pytest.mark.asyncio
     async def test_handle_streaming_chat(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
 
         async def _mock_chat_stream(
             messages: Any = None,
@@ -1699,9 +1699,9 @@ class TestAnthropicStreaming:
 
     @pytest.mark.asyncio
     async def test_handle_streaming_chat_no_final_chunk(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
 
         async def _mock_chat_stream(
             messages: Any = None,
@@ -1728,9 +1728,9 @@ class TestAnthropicBuildStreamRequestParams:
     """Coverage for _build_stream_request_params."""
 
     def test_basic(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         params = adapter._build_stream_request_params(
             "claude-sonnet-4-20250514",
             4096,
@@ -1743,9 +1743,9 @@ class TestAnthropicBuildStreamRequestParams:
         assert params["max_tokens"] == 4096
 
     def test_with_system_prompt(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         params = adapter._build_stream_request_params(
             "claude-sonnet-4-20250514",
             4096,
@@ -1757,9 +1757,9 @@ class TestAnthropicBuildStreamRequestParams:
         assert params["system"] == "Be helpful"
 
     def test_with_thinking(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(
+        adapter = AnthropicLLMAdapter(
             anthropic_api_key=SecretStr("sk-ant-test"),
             thinking_enabled=True,
         )
@@ -1774,9 +1774,9 @@ class TestAnthropicBuildStreamRequestParams:
         assert "thinking" in params
 
     def test_with_tools(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         params = adapter._build_stream_request_params(
             "claude-sonnet-4-20250514",
             4096,
@@ -1788,9 +1788,9 @@ class TestAnthropicBuildStreamRequestParams:
         assert "tools" in params
 
     def test_extra_kwargs(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         params = adapter._build_stream_request_params(
             "claude-sonnet-4-20250514",
             4096,
@@ -1807,9 +1807,9 @@ class TestAnthropicModelInfo:
 
     @pytest.mark.asyncio
     async def test_get_model_info_known(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         info = await adapter._get_model_info("claude-opus-4-20250514")
         assert info.name == "claude-opus-4-20250514"
         assert info.provider == LLMProvider.ANTHROPIC
@@ -1817,9 +1817,9 @@ class TestAnthropicModelInfo:
 
     @pytest.mark.asyncio
     async def test_get_model_info_unknown(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         info = await adapter._get_model_info("unknown-claude")
         assert info.name == "unknown-claude"
         assert info.context_length == 200000
@@ -1827,9 +1827,9 @@ class TestAnthropicModelInfo:
 
     @pytest.mark.asyncio
     async def test_list_models(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         models = await adapter._list_models()
         assert len(models) == 6
         names = {m.name for m in models}
@@ -1843,9 +1843,9 @@ class TestAnthropicToolUse:
 
     @pytest.mark.asyncio
     async def test_tool_use_delegates_to_chat(self) -> None:
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(anthropic_api_key=SecretStr("sk-ant-test"))
+        adapter = AnthropicLLMAdapter(anthropic_api_key=SecretStr("sk-ant-test"))
         mock_client = AsyncMock()
         response = MagicMock()
         block = MagicMock()
@@ -1878,10 +1878,10 @@ class TestOTelStorageSettings:
     """Coverage for OTelStorageSettings."""
 
     def test_defaults(self) -> None:
-        from oneiric.adapters.observability.embedding_contract import (
+        from oneiric.observability.embedding_contract import (
             FLEET_EMBEDDING_DIM,
         )
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.settings import OTelStorageSettings
 
         s = OTelStorageSettings()
         assert s.connection_string.startswith("postgresql://")
@@ -1893,13 +1893,13 @@ class TestOTelStorageSettings:
     def test_invalid_connection_string(self) -> None:
         from pydantic import ValidationError
 
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.settings import OTelStorageSettings
 
         with pytest.raises(ValidationError):
             OTelStorageSettings(connection_string="sqlite:///test.db")
 
     def test_custom_settings(self) -> None:
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.settings import OTelStorageSettings
 
         s = OTelStorageSettings(
             connection_string="postgresql://user:pass@host:5432/db",  # betterleaks:allow -- synthetic test input
@@ -1914,8 +1914,8 @@ class TestOTelStorageAdapterInit:
     """Coverage for OTelStorageAdapter constructor."""
 
     def test_init(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         settings = OTelStorageSettings(
             connection_string="postgresql://postgres:pass@localhost:5432/otel",  # betterleaks:allow -- synthetic test input
@@ -1932,8 +1932,8 @@ class TestOTelStorageHealth:
 
     @pytest.mark.asyncio
     async def test_health_no_engine(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         result = await adapter.health()
@@ -1941,8 +1941,8 @@ class TestOTelStorageHealth:
 
     @pytest.mark.asyncio
     async def test_health_success(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         mock_engine = MagicMock()
@@ -1961,8 +1961,8 @@ class TestOTelStorageHealth:
 
     @pytest.mark.asyncio
     async def test_health_failure(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         adapter._engine = MagicMock()
@@ -1984,16 +1984,16 @@ class TestOTelStorageCleanup:
 
     @pytest.mark.asyncio
     async def test_cleanup_no_engine(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         await adapter.cleanup()
 
     @pytest.mark.asyncio
     async def test_cleanup_with_flush_task(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         mock_engine = AsyncMock()
@@ -2016,8 +2016,8 @@ class TestOTelStorageCleanup:
 
     @pytest.mark.asyncio
     async def test_cleanup_flush_task_cancelled(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         mock_engine = AsyncMock()
@@ -2043,8 +2043,8 @@ class TestOTelStoreTrace:
 
     @pytest.mark.asyncio
     async def test_store_trace_below_batch_size(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         settings = OTelStorageSettings(batch_size=10)
         adapter = OTelStorageAdapter(settings)
@@ -2059,8 +2059,8 @@ class TestOTelStoreTrace:
 
     @pytest.mark.asyncio
     async def test_store_trace_triggers_flush(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         settings = OTelStorageSettings(batch_size=10)
         adapter = OTelStorageAdapter(settings)
@@ -2089,16 +2089,16 @@ class TestOTelStoreTrace:
 
     @pytest.mark.asyncio
     async def test_flush_buffer_empty(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         await adapter._flush_buffer()
 
     @pytest.mark.asyncio
     async def test_flush_buffer_success(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         adapter._write_buffer.append(
@@ -2134,8 +2134,8 @@ class TestOTelStoreTrace:
 
     @pytest.mark.asyncio
     async def test_flush_buffer_error_sends_to_dlq(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         adapter._write_buffer.append(
@@ -2172,8 +2172,8 @@ class TestOTelStoreTrace:
 
     @pytest.mark.asyncio
     async def test_flush_buffer_with_datetime_fields(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         adapter._write_buffer.append(
@@ -2206,8 +2206,8 @@ class TestOTelStoreTrace:
 
     @pytest.mark.asyncio
     async def test_flush_buffer_none_embedding(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         adapter._write_buffer.append(
@@ -2241,8 +2241,8 @@ class TestOTelSendToDLQ:
 
     @pytest.mark.asyncio
     async def test_send_to_dlq_success(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
 
@@ -2259,8 +2259,8 @@ class TestOTelSendToDLQ:
 
     @pytest.mark.asyncio
     async def test_send_to_dlq_failure(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
 
@@ -2280,8 +2280,8 @@ class TestOTelStoreLog:
 
     @pytest.mark.asyncio
     async def test_store_log_success(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
 
@@ -2303,8 +2303,8 @@ class TestOTelStoreLog:
 
     @pytest.mark.asyncio
     async def test_store_log_failure(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
 
@@ -2332,8 +2332,8 @@ class TestOTelStoreMetrics:
 
     @pytest.mark.asyncio
     async def test_store_metrics_success(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
 
@@ -2357,8 +2357,8 @@ class TestOTelStoreMetrics:
 
     @pytest.mark.asyncio
     async def test_store_metrics_failure(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
 
@@ -2382,8 +2382,8 @@ class TestOTelFindSimilarTraces:
 
     @pytest.mark.asyncio
     async def test_no_query_service(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         result = await adapter.find_similar_traces([0.1] * 384)
@@ -2391,8 +2391,8 @@ class TestOTelFindSimilarTraces:
 
     @pytest.mark.asyncio
     async def test_find_similar_traces_success(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         mock_query_service = AsyncMock()
@@ -2408,8 +2408,8 @@ class TestOTelFindSimilarTraces:
 
     @pytest.mark.asyncio
     async def test_find_similar_traces_error(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         mock_query_service = AsyncMock()
@@ -2428,8 +2428,8 @@ class TestOTelGetTracesByError:
 
     @pytest.mark.asyncio
     async def test_no_query_service(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         result = await adapter.get_traces_by_error("NullPointerException")
@@ -2437,8 +2437,8 @@ class TestOTelGetTracesByError:
 
     @pytest.mark.asyncio
     async def test_success(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         mock_query_service = AsyncMock()
@@ -2457,8 +2457,8 @@ class TestOTelGetTracesByError:
 
     @pytest.mark.asyncio
     async def test_error(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         mock_query_service = AsyncMock()
@@ -2476,8 +2476,8 @@ class TestOTelSearchLogs:
 
     @pytest.mark.asyncio
     async def test_no_session_factory(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
         result = await adapter.search_logs("trace-1")
@@ -2485,10 +2485,10 @@ class TestOTelSearchLogs:
 
     @pytest.mark.asyncio
     async def test_search_logs_success(self) -> None:
-        import oneiric.adapters.observability.otel as otel_module
-        from oneiric.adapters.observability.models import LogModel
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        import oneiric.observability.otel as otel_module
+        from oneiric.observability.models import LogModel
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         # search_logs uses bare LogModel name without local import;
         # inject it into the otel module namespace so the reference resolves.
@@ -2524,10 +2524,10 @@ class TestOTelSearchLogs:
 
     @pytest.mark.asyncio
     async def test_search_logs_error(self) -> None:
-        import oneiric.adapters.observability.otel as otel_module
-        from oneiric.adapters.observability.models import LogModel
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        import oneiric.observability.otel as otel_module
+        from oneiric.observability.models import LogModel
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         # search_logs uses bare LogModel name without local import;
         # inject it so the NameError does not fire before our side_effect.
@@ -2551,8 +2551,8 @@ class TestOTelFlushBufferPeriodically:
 
     @pytest.mark.asyncio
     async def test_cancelled_stops_loop(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
 
@@ -2570,8 +2570,8 @@ class TestOTelFlushBufferPeriodically:
 
     @pytest.mark.asyncio
     async def test_error_continues_loop(self) -> None:
-        from oneiric.adapters.observability.otel import OTelStorageAdapter
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.otel import OTelStorageAdapter
+        from oneiric.observability.settings import OTelStorageSettings
 
         adapter = OTelStorageAdapter(OTelStorageSettings())
 
@@ -3216,9 +3216,9 @@ class TestAnthropicAddSamplingParams:
     def test_build_stream_request_params_with_top_p_and_top_k(self) -> None:
         from pydantic import SecretStr
 
-        from oneiric.adapters.llm.anthropic import AnthropicLLM
+        from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 
-        adapter = AnthropicLLM(
+        adapter = AnthropicLLMAdapter(
             anthropic_api_key=SecretStr("sk-ant-test"),
             top_p=0.85,
             top_k=40,

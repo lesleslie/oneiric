@@ -13,11 +13,11 @@ from oneiric.core.resolution import CandidateSource
 from ._security import sanitize_error as _sanitize_error
 from .config import LLMSettings
 from .exceptions import AllProvidersExhaustedError, LLMError
-from .provider import OpenAICompatibleProvider
+from .provider import OpenAICompatibleAdapter
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CircuitBreaker", "FallbackChain"]
+__all__ = ["CircuitBreaker", "FallbackChainAdapter"]
 
 
 class CircuitBreaker:
@@ -56,7 +56,7 @@ class CircuitBreaker:
         self._last_failure_time = time.monotonic()
 
 
-class FallbackChain:
+class FallbackChainAdapter:
     """Ordered provider list with per-tier retry and circuit breaker.
 
     Tries providers in order with up to `max_attempts_per_tier` retries
@@ -68,7 +68,7 @@ class FallbackChain:
     metadata: ClassVar[AdapterMetadata] = AdapterMetadata(
         category="llm",
         provider="fallback",
-        factory="oneiric.adapters.llm.fallback: FallbackChain",
+        factory="oneiric.adapters.llm.fallback: FallbackChainAdapter",
         description=(
             "Ordered provider list with per-tier retry and a circuit breaker "
             "per provider"
@@ -84,7 +84,7 @@ class FallbackChain:
 
     def __init__(
         self,
-        providers: list[OpenAICompatibleProvider] | None = None,
+        providers: list[OpenAICompatibleAdapter] | None = None,
         max_attempts_per_tier: int = 3,
     ) -> None:
         """Build a chain over an ordered provider list.
@@ -102,17 +102,17 @@ class FallbackChain:
         }
 
     @classmethod
-    def from_settings(cls, settings: LLMSettings) -> FallbackChain:
-        """Create a FallbackChain from LLMSettings.
+    def from_settings(cls, settings: LLMSettings) -> FallbackChainAdapter:
+        """Create a FallbackChainAdapter from LLMSettings.
 
         Args:
             settings: LLMSettings with provider configurations.
 
         Returns:
-            FallbackChain with providers ordered by fallback_chain.
+            FallbackChainAdapter with providers ordered by fallback_chain.
         """
         providers = [
-            OpenAICompatibleProvider(provider_config)
+            OpenAICompatibleAdapter(provider_config)
             for provider_config in settings.get_enabled_providers()
         ]
         return cls(providers)

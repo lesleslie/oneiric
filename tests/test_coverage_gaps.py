@@ -916,7 +916,7 @@ class TestHTTPXEnsureClientNoClient:
 
 
 # ---------------------------------------------------------------------------
-# 19. oneiric/adapters/observability/settings.py - line 51
+# 19. oneiric/observability/settings.py - line 51
 # ---------------------------------------------------------------------------
 
 
@@ -926,7 +926,7 @@ class TestObservabilitySettingsInvalidConnection:
     def test_invalid_connection_string(self):
         from pydantic import ValidationError
 
-        from oneiric.adapters.observability.settings import OTelStorageSettings
+        from oneiric.observability.settings import OTelStorageSettings
 
         with pytest.raises(ValidationError, match="postgresql://"):
             OTelStorageSettings(connection_string="sqlite:///test.db")

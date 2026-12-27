@@ -101,7 +101,7 @@ class TestExportedNamesResolve:
             ("oneiric.adapters.queue", "RedisStreamsQueueSettings"),
             ("oneiric.adapters.storage", "S3StorageAdapter"),
             ("oneiric.adapters.http", "HTTPClientAdapter"),
-            ("oneiric.adapters.llm", "AnthropicLLM"),
+            ("oneiric.adapters.llm", "AnthropicLLMAdapter"),
         ],
     )
     def test_from_package_import_name_works(self, package: str, name: str) -> None:

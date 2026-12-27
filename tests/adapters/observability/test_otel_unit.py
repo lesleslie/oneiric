@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, MagicMock
 import numpy as np
 import pytest
 
-from oneiric.adapters.observability.otel import OTelStorageAdapter
-from oneiric.adapters.observability.settings import OTelStorageSettings
+from oneiric.observability.otel import OTelStorageAdapter
+from oneiric.observability.settings import OTelStorageSettings
 
 
 class _ConcreteAdapter(OTelStorageAdapter):
@@ -74,11 +74,11 @@ async def test_init_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(sqlalchemy, "text", lambda s: s)
 
-    from oneiric.adapters.observability import migrations
+    from oneiric.observability import migrations
 
     monkeypatch.setattr(migrations, "create_ivfflat_index_if_ready", AsyncMock())
 
-    import oneiric.adapters.observability.otel as otel_mod
+    import oneiric.observability.otel as otel_mod
 
     fake_qs = MagicMock()
     monkeypatch.setattr(otel_mod, "QueryService", lambda **kw: fake_qs)
@@ -167,7 +167,7 @@ async def test_health_returns_true_when_session_ok(
 
     # patch sqlalchemy.text to return a dummy
     monkeypatch.setattr(
-        "oneiric.adapters.observability.otel.OTelStorageAdapter.health",
+        "oneiric.observability.otel.OTelStorageAdapter.health",
         _ConcreteAdapter.health,
         raising=False,
     )
@@ -618,7 +618,7 @@ async def test_search_logs_success(monkeypatch: pytest.MonkeyPatch) -> None:
     """search_logs() queries logs and returns dicts (lines 371-409)."""
     import sqlalchemy
 
-    from oneiric.adapters.observability.models import LogModel
+    from oneiric.observability.models import LogModel
 
     monkeypatch.setattr(sqlalchemy, "select", lambda *_: MagicMock())
 

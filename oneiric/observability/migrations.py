@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
-from oneiric.adapters.observability.embedding_contract import FLEET_EMBEDDING_DIM
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
 
 
 async def create_otel_schema(session) -> None:

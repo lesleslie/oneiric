@@ -37,9 +37,9 @@ async def test_mahavishnu_can_store_traces():
     except Exception:
         pytest.skip("PostgreSQL database not available - skipping integration test")
 
-    from oneiric.adapters.observability.migrations import create_otel_schema
-    from oneiric.adapters.observability.otel import OTelStorageAdapter
-    from oneiric.adapters.observability.settings import OTelStorageSettings
+    from oneiric.observability.migrations import create_otel_schema
+    from oneiric.observability.otel import OTelStorageAdapter
+    from oneiric.observability.settings import OTelStorageSettings
 
     settings = OTelStorageSettings(
         connection_string="postgresql://postgres@localhost:5432/otel_test"
@@ -93,7 +93,7 @@ async def test_mahavishnu_can_store_traces():
         from sqlalchemy import select
 
         async with adapter._session_factory() as session:
-            from oneiric.adapters.observability.models import TraceModel
+            from oneiric.observability.models import TraceModel
 
             result = await session.execute(
                 select(TraceModel).filter_by(trace_id="mahavishnu-test-001")

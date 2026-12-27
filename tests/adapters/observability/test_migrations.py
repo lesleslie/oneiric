@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from oneiric.adapters.observability.migrations import (
+from oneiric.observability.migrations import (
     create_otel_schema,
     create_vector_index,
     drop_otel_schema,

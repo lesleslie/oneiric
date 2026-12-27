@@ -26,8 +26,8 @@ import httpx2 as httpx
 import numpy as np
 import pytest
 
-from oneiric.adapters.observability.embedding_settings import EmbeddingSettings
-from oneiric.adapters.observability.embeddings import (
+from oneiric.observability.embedding_settings import EmbeddingSettings
+from oneiric.observability.embeddings import (
     FLEET_EMBEDDING_DIM,
     FLEET_EMBEDDING_MODEL,
     FLEET_EMBEDDING_SPACE,
@@ -163,7 +163,7 @@ def test_otel_storage_settings_rejects_non_postgresql_scheme() -> None:
     """validate_connection_string raises for non-postgresql:// scheme (line 51 of settings.py)."""
     import pytest
 
-    from oneiric.adapters.observability.settings import OTelStorageSettings
+    from oneiric.observability.settings import OTelStorageSettings
 
     with pytest.raises(ValueError, match="postgresql://"):
         OTelStorageSettings(
@@ -541,7 +541,7 @@ async def test_initialize_exception_in_probe_isolated_then_raises(
         raise RuntimeError("probe blew up")
 
     monkeypatch.setattr(
-        "oneiric.adapters.observability.embeddings.EmbeddingService._probe_llama_cpp",
+        "oneiric.observability.embeddings.EmbeddingService._probe_llama_cpp",
         _flaky_probe,
     )
 
@@ -609,7 +609,7 @@ async def test_embed_trace_propagates_encode_failure(monkeypatch) -> None:
 
     _install_mock_client(monkeypatch, handler)
     monkeypatch.setattr(
-        "oneiric.adapters.observability.embeddings.EmbeddingService._encode_llama_cpp",
+        "oneiric.observability.embeddings.EmbeddingService._encode_llama_cpp",
         _broken_encode,
     )
 
@@ -660,8 +660,8 @@ def test_embedding_service_rejects_non_fleet_width() -> None:
 
 
 def test_otel_storage_width_accepts_above_1024_and_model_uses_fleet_dim() -> None:
-    from oneiric.adapters.observability.models import TraceModel
-    from oneiric.adapters.observability.settings import OTelStorageSettings
+    from oneiric.observability.models import TraceModel
+    from oneiric.observability.settings import OTelStorageSettings
 
     assert OTelStorageSettings().embedding_dimension == FLEET_EMBEDDING_DIM
     assert OTelStorageSettings(embedding_dimension=1536).embedding_dimension == 1536

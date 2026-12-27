@@ -17,7 +17,7 @@ import os
 
 import pytest
 
-from oneiric.adapters.observability.embeddings import EmbeddingService
+from oneiric.observability.embeddings import EmbeddingService
 
 
 @pytest.fixture

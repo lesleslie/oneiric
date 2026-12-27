@@ -1,7 +1,7 @@
 """Comprehensive tests for the oneiric.adapters.llm module.
 
 Covers exceptions, types, config (ProviderConfig, LLMSettings), provider
-(OpenAICompatibleProvider), and fallback (CircuitBreaker, FallbackChain).
+(OpenAICompatibleAdapter), and fallback (CircuitBreaker, FallbackChainAdapter).
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from oneiric.adapters.llm.exceptions import (
     LLMError,
     ProviderUnavailableError,
 )
-from oneiric.adapters.llm.fallback import CircuitBreaker, FallbackChain
+from oneiric.adapters.llm.fallback import CircuitBreaker, FallbackChainAdapter
 from oneiric.adapters.llm.types import TaskType
 
 # ---------------------------------------------------------------------------
@@ -636,7 +636,7 @@ class TestLLMSettings:
 
 
 # ---------------------------------------------------------------------------
-# 5. OpenAICompatibleProvider
+# 5. OpenAICompatibleAdapter
 #
 # We mock the openai import at the sys.modules level. Instead of using
 # importlib.reload (which breaks pytest-asyncio auto detection), we
@@ -648,7 +648,7 @@ def _build_provider_with_mock_openai(
     config: ProviderConfig,
     mock_openai: MagicMock,
 ) -> Any:
-    """Build an OpenAICompatibleProvider with a mocked openai module.
+    """Build an OpenAICompatibleAdapter with a mocked openai module.
 
     This avoids importlib.reload which breaks pytest-asyncio's coroutine
     detection. Instead, we patch sys.modules and re-import the class.
@@ -663,13 +663,13 @@ def _build_provider_with_mock_openai(
             ):
                 del sys.modules[mod_key]
 
-        from oneiric.adapters.llm.provider import OpenAICompatibleProvider
+        from oneiric.adapters.llm.provider import OpenAICompatibleAdapter
 
-        return OpenAICompatibleProvider(config)
+        return OpenAICompatibleAdapter(config)
 
 
 class TestOpenAICompatibleProvider:
-    """Tests for OpenAICompatibleProvider with mocked openai import."""
+    """Tests for OpenAICompatibleAdapter with mocked openai import."""
 
     @pytest.fixture
     def mock_openai_module(self) -> MagicMock:
@@ -1164,7 +1164,7 @@ class TestCircuitBreaker:
 
 
 # ---------------------------------------------------------------------------
-# 7. FallbackChain
+# 7. FallbackChainAdapter
 # ---------------------------------------------------------------------------
 
 
@@ -1175,7 +1175,7 @@ def _make_mock_provider(
     return_value: dict[str, Any] | None = None,
     error: Exception | None = None,
 ) -> MagicMock:
-    """Create a mock OpenAICompatibleProvider."""
+    """Create a mock OpenAICompatibleAdapter."""
     provider = MagicMock()
     provider.name = name
     provider.timeout_seconds = 30  # must be numeric for asyncio.wait_for
@@ -1206,7 +1206,7 @@ class _SimulatedProviderFailure(Exception):
 class TestFallbackChainRetry:
     @pytest.mark.asyncio
     async def test_retries_within_tier_before_advancing(self) -> None:
-        """FallbackChain retries 3x within a tier before falling back."""
+        """FallbackChainAdapter retries 3x within a tier before falling back."""
         call_count = 0
 
         async def flaky_execute(task):
@@ -1221,7 +1221,7 @@ class TestFallbackChainRetry:
         mock_provider.execute = flaky_execute
         mock_provider.timeout_seconds = 30
 
-        chain = FallbackChain([mock_provider])
+        chain = FallbackChainAdapter([mock_provider])
         result = await chain.execute({"model": "m", "messages": []})
         assert result["content"] == "ok"
         assert call_count == 3  # succeeded on 3rd attempt within same tier
@@ -1249,7 +1249,7 @@ class TestFallbackChainRetry:
         mock_tier2.execute = succeed
         mock_tier2.timeout_seconds = 30
 
-        chain = FallbackChain([mock_tier1, mock_tier2], max_attempts_per_tier=3)
+        chain = FallbackChainAdapter([mock_tier1, mock_tier2], max_attempts_per_tier=3)
         # Pin failure_threshold explicitly so the test doesn't depend on the default
         chain._circuit_breakers["tier1"] = CircuitBreaker(
             failure_threshold=5, reset_timeout=60.0
@@ -1278,7 +1278,7 @@ class TestFallbackChainRetry:
         mock_provider.execute = fail_with_key
         mock_provider.timeout_seconds = 30
 
-        chain = FallbackChain([mock_provider])
+        chain = FallbackChainAdapter([mock_provider])
         with (
             caplog.at_level(logging.WARNING),
             pytest.raises(AllProvidersExhaustedError),
@@ -1301,21 +1301,21 @@ class TestFallbackChainRetry:
         mock_provider.execute = cancel_self
         mock_provider.timeout_seconds = 30
 
-        chain = FallbackChain([mock_provider])
+        chain = FallbackChainAdapter([mock_provider])
         with pytest.raises(asyncio.CancelledError):
             await chain.execute({"model": "m", "messages": []})
 
 
 class TestFallbackChain:
-    """Tests for FallbackChain."""
+    """Tests for FallbackChainAdapter."""
 
     @pytest.mark.asyncio
     async def test_execute_returns_first_provider_result(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("primary")
         p2 = _make_mock_provider("secondary")
-        chain = FallbackChain([p1, p2])
+        chain = FallbackChainAdapter([p1, p2])
 
         result = await chain.execute({"model": "m", "messages": []})
         assert result["provider"] == "primary"
@@ -1324,11 +1324,11 @@ class TestFallbackChain:
 
     @pytest.mark.asyncio
     async def test_execute_falls_back_on_failure(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("primary", succeed=False)
         p2 = _make_mock_provider("secondary")
-        chain = FallbackChain([p1, p2])
+        chain = FallbackChainAdapter([p1, p2])
 
         result = await chain.execute({"model": "m", "messages": []})
         assert result["provider"] == "secondary"
@@ -1338,11 +1338,11 @@ class TestFallbackChain:
 
     @pytest.mark.asyncio
     async def test_execute_skips_open_circuit_breaker(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("primary", succeed=False)
         p2 = _make_mock_provider("secondary")
-        chain = FallbackChain([p1, p2])
+        chain = FallbackChainAdapter([p1, p2])
 
         # Trip the breaker for p1
         for _ in range(5):
@@ -1355,21 +1355,21 @@ class TestFallbackChain:
 
     @pytest.mark.asyncio
     async def test_execute_raises_all_providers_exhausted(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("primary", succeed=False)
         p2 = _make_mock_provider("secondary", succeed=False)
-        chain = FallbackChain([p1, p2])
+        chain = FallbackChainAdapter([p1, p2])
 
         with pytest.raises(AllProvidersExhaustedError, match="All 2 providers failed"):
             await chain.execute({"model": "m", "messages": []})
 
     @pytest.mark.asyncio
     async def test_execute_records_success_on_breaker(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("primary")
-        chain = FallbackChain([p1])
+        chain = FallbackChainAdapter([p1])
 
         await chain.execute({"model": "m", "messages": []})
         breaker = chain._circuit_breakers["primary"]
@@ -1377,11 +1377,11 @@ class TestFallbackChain:
 
     @pytest.mark.asyncio
     async def test_execute_records_failure_on_breaker(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("primary", succeed=False)
         p2 = _make_mock_provider("secondary")
-        chain = FallbackChain([p1, p2])
+        chain = FallbackChainAdapter([p1, p2])
 
         await chain.execute({"model": "m", "messages": []})
         assert chain._circuit_breakers["primary"]._failure_count == 1
@@ -1389,11 +1389,11 @@ class TestFallbackChain:
 
     @pytest.mark.asyncio
     async def test_execute_all_open_raises(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("p1")
         p2 = _make_mock_provider("p2")
-        chain = FallbackChain([p1, p2])
+        chain = FallbackChainAdapter([p1, p2])
 
         # Trip both breakers
         for _ in range(5):
@@ -1407,10 +1407,10 @@ class TestFallbackChain:
 
     @pytest.mark.asyncio
     async def test_execute_preserves_chain_of_cause(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("p1", succeed=False, error=ValueError("boom"))
-        chain = FallbackChain([p1])
+        chain = FallbackChainAdapter([p1])
 
         with pytest.raises(AllProvidersExhaustedError) as exc_info:
             await chain.execute({"model": "m", "messages": []})
@@ -1419,18 +1419,18 @@ class TestFallbackChain:
 
     @pytest.mark.asyncio
     async def test_execute_empty_provider_list_raises(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
-        chain = FallbackChain([])
+        chain = FallbackChainAdapter([])
         with pytest.raises(AllProvidersExhaustedError, match="All 0 providers failed"):
             await chain.execute({"model": "m", "messages": []})
 
     def test_circuit_breakers_initialized_per_provider(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("a")
         p2 = _make_mock_provider("b")
-        chain = FallbackChain([p1, p2])
+        chain = FallbackChainAdapter([p1, p2])
         assert "a" in chain._circuit_breakers
         assert "b" in chain._circuit_breakers
         assert len(chain._circuit_breakers) == 2
@@ -1465,14 +1465,14 @@ class TestFallbackChain:
 
             # Only clear provider module; re-import fallback which will
             # pick up the freshly mocked openai via its own import of
-            # OpenAICompatibleProvider.
+            # OpenAICompatibleAdapter.
             for mod_key in list(sys.modules.keys()):
                 if mod_key == "oneiric.adapters.llm.provider" or mod_key.startswith(
                     "oneiric.adapters.llm.provider."
                 ):
                     del sys.modules[mod_key]
 
-            from oneiric.adapters.llm.fallback import FallbackChain as FC
+            from oneiric.adapters.llm.fallback import FallbackChainAdapter as FC
 
             chain = FC.from_settings(settings)
             provider_names = [p.name for p in chain._providers]
@@ -1512,7 +1512,7 @@ class TestFallbackChain:
                 ):
                     del sys.modules[mod_key]
 
-            from oneiric.adapters.llm.fallback import FallbackChain as FC
+            from oneiric.adapters.llm.fallback import FallbackChainAdapter as FC
 
             chain = FC.from_settings(settings)
             provider_names = [p.name for p in chain._providers]
@@ -1520,21 +1520,21 @@ class TestFallbackChain:
 
 
 # ---------------------------------------------------------------------------
-# 11. FallbackChain edge cases
+# 11. FallbackChainAdapter edge cases
 # ---------------------------------------------------------------------------
 
 
 class TestFallbackChainEdgeCases:
-    """Edge cases for FallbackChain not covered in the main TestFallbackChain suite."""
+    """Edge cases for FallbackChainAdapter not covered in the main TestFallbackChain suite."""
 
     @pytest.mark.asyncio
     async def test_cancelled_error_propagates_immediately(self) -> None:
         """asyncio.CancelledError must never be swallowed by the retry loop."""
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("primary", succeed=False)
         p1.execute = AsyncMock(side_effect=asyncio.CancelledError)
-        chain = FallbackChain([p1], max_attempts_per_tier=3)
+        chain = FallbackChainAdapter([p1], max_attempts_per_tier=3)
 
         with pytest.raises(asyncio.CancelledError):
             await chain.execute({"model": "m", "messages": []})
@@ -1545,24 +1545,26 @@ class TestFallbackChainEdgeCases:
     @pytest.mark.asyncio
     async def test_empty_content_is_treated_as_failure(self) -> None:
         """Provider returning empty 'content' triggers fallback, not success."""
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         empty_provider = _make_mock_provider("empty")
         empty_provider.execute = AsyncMock(
             return_value={"content": "", "provider": "empty", "model": "m", "usage": {}}
         )
         good_provider = _make_mock_provider("good")
-        chain = FallbackChain([empty_provider, good_provider], max_attempts_per_tier=1)
+        chain = FallbackChainAdapter(
+            [empty_provider, good_provider], max_attempts_per_tier=1
+        )
 
         result = await chain.execute({"model": "m", "messages": []})
         assert result["provider"] == "good"
 
     @pytest.mark.asyncio
     async def test_single_provider_exhausted_raises(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("only", succeed=False)
-        chain = FallbackChain([p1], max_attempts_per_tier=2)
+        chain = FallbackChainAdapter([p1], max_attempts_per_tier=2)
 
         with pytest.raises(AllProvidersExhaustedError):
             await chain.execute({"model": "m", "messages": []})
@@ -1572,11 +1574,11 @@ class TestFallbackChainEdgeCases:
     @pytest.mark.asyncio
     async def test_circuit_breaker_counts_once_per_tier_not_per_attempt(self) -> None:
         """Circuit breaker increments once after all retries, not per individual attempt."""
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
         p1 = _make_mock_provider("p1", succeed=False)
         p2 = _make_mock_provider("p2")
-        chain = FallbackChain([p1, p2], max_attempts_per_tier=3)
+        chain = FallbackChainAdapter([p1, p2], max_attempts_per_tier=3)
 
         await chain.execute({"model": "m", "messages": []})
 
@@ -1585,9 +1587,9 @@ class TestFallbackChainEdgeCases:
 
     @pytest.mark.asyncio
     async def test_no_providers_raises_all_exhausted(self) -> None:
-        from oneiric.adapters.llm.fallback import FallbackChain
+        from oneiric.adapters.llm.fallback import FallbackChainAdapter
 
-        chain = FallbackChain([])
+        chain = FallbackChainAdapter([])
 
         with pytest.raises(AllProvidersExhaustedError):
             await chain.execute({"model": "m", "messages": []})

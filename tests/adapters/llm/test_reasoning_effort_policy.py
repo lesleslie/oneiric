@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from oneiric.adapters.llm.config import ProviderConfig
-from oneiric.adapters.llm.provider import OpenAICompatibleProvider
+from oneiric.adapters.llm.provider import OpenAICompatibleAdapter
 
 TASK: dict[str, Any] = {
     "model": "MiniMax-M3.1-Flash",
@@ -37,10 +37,10 @@ def _mock_openai() -> tuple[MagicMock, MagicMock]:
 
 def _make_provider(
     config: ProviderConfig,
-) -> tuple[OpenAICompatibleProvider, MagicMock]:
+) -> tuple[OpenAICompatibleAdapter, MagicMock]:
     module, client = _mock_openai()
     with patch.dict(sys.modules, {"openai": module}):
-        provider = OpenAICompatibleProvider(config)
+        provider = OpenAICompatibleAdapter(config)
     return provider, client
 
 

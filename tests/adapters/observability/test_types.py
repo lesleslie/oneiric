@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from oneiric.adapters.observability.types import (
+from oneiric.observability.types import (
     LogEntry,
     MetricData,
     MetricPoint,

@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from oneiric.adapters.llm._security import sanitize_error
 from oneiric.adapters.llm.config import ProviderConfig
-from oneiric.adapters.llm.provider import OpenAICompatibleProvider
+from oneiric.adapters.llm.provider import OpenAICompatibleAdapter
 
 JWT = (
     "eyJhbGciOiJIUzI1NiJ9"
@@ -43,9 +43,9 @@ def _mock_openai(client: Any | None = None) -> MagicMock:
 
 def _make_provider(
     config: ProviderConfig, client: Any | None = None
-) -> OpenAICompatibleProvider:
+) -> OpenAICompatibleAdapter:
     with patch.dict(sys.modules, {"openai": _mock_openai(client)}):
-        return OpenAICompatibleProvider(config)
+        return OpenAICompatibleAdapter(config)
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +221,7 @@ def test_a_credential_header_in_default_headers_is_not_handed_to_the_sdk() -> No
     """``default_headers`` also win over the SDK's auth header."""
     module = _mock_openai()
     with patch.dict(sys.modules, {"openai": module}):
-        OpenAICompatibleProvider(
+        OpenAICompatibleAdapter(
             ProviderConfig(
                 name="minimax",
                 base_url="https://127.0.0.1/v1",
@@ -288,7 +288,7 @@ def test_the_logged_base_url_carries_no_userinfo(
         patch.dict(sys.modules, {"openai": _mock_openai()}),
         caplog.at_level(logging.INFO),
     ):
-        OpenAICompatibleProvider(
+        OpenAICompatibleAdapter(
             ProviderConfig(
                 name="minimax",
                 base_url="https://user:hunter2@api.minimax.io/v1",  # betterleaks:allow -- synthetic test input

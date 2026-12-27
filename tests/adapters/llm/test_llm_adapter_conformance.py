@@ -19,8 +19,8 @@ import pytest
 
 from oneiric.adapters.bootstrap import builtin_adapter_metadata
 from oneiric.adapters.llm.config import ProviderConfig
-from oneiric.adapters.llm.fallback import FallbackChain
-from oneiric.adapters.llm.provider import OpenAICompatibleProvider
+from oneiric.adapters.llm.fallback import FallbackChainAdapter
+from oneiric.adapters.llm.provider import OpenAICompatibleAdapter
 from oneiric.adapters.protocol import OneiricAdapter
 from oneiric.core.lifecycle import resolve_factory
 
@@ -37,10 +37,10 @@ def _mock_openai(client: Any | None = None) -> MagicMock:
 
 def _make_provider(
     config: ProviderConfig, client: Any | None = None
-) -> OpenAICompatibleProvider:
+) -> OpenAICompatibleAdapter:
     """Construct a provider with the ``openai`` package mocked out."""
     with patch.dict(sys.modules, {"openai": _mock_openai(client)}):
-        return OpenAICompatibleProvider(config)
+        return OpenAICompatibleAdapter(config)
 
 
 def _mock_provider(name: str = "provider") -> MagicMock:
@@ -49,7 +49,7 @@ def _mock_provider(name: str = "provider") -> MagicMock:
     ``name`` is an instance attribute of the real class, so a spec'd mock
     does not carry it -- the chain reads it to key its circuit breakers.
     """
-    provider = MagicMock(spec=OpenAICompatibleProvider)
+    provider = MagicMock(spec=OpenAICompatibleAdapter)
     provider.name = name
     provider.init = AsyncMock()
     provider.health = AsyncMock(return_value=True)
@@ -70,22 +70,22 @@ def test_provider_satisfies_the_adapter_protocol() -> None:
 
 
 def test_fallback_chain_satisfies_the_adapter_protocol() -> None:
-    chain = FallbackChain()
+    chain = FallbackChainAdapter()
     assert isinstance(chain, OneiricAdapter)
 
 
 def test_provider_metadata_declares_the_new_factory_path() -> None:
-    metadata = OpenAICompatibleProvider.metadata
+    metadata = OpenAICompatibleAdapter.metadata
     assert metadata.category == "llm"
     assert metadata.provider == "openai-compatible"
-    assert metadata.factory == "oneiric.adapters.llm.provider: OpenAICompatibleProvider"
+    assert metadata.factory == "oneiric.adapters.llm.provider: OpenAICompatibleAdapter"
 
 
 def test_fallback_chain_metadata_declares_the_new_factory_path() -> None:
-    metadata = FallbackChain.metadata
+    metadata = FallbackChainAdapter.metadata
     assert metadata.category == "llm"
     assert metadata.provider == "fallback"
-    assert metadata.factory == "oneiric.adapters.llm.fallback: FallbackChain"
+    assert metadata.factory == "oneiric.adapters.llm.fallback: FallbackChainAdapter"
 
 
 def test_declared_factory_paths_resolve_to_the_moved_classes() -> None:
@@ -95,10 +95,12 @@ def test_declared_factory_paths_resolve_to_the_moved_classes() -> None:
     it instantiates a candidate, so this proves the registered path is
     both syntactically valid and importable.
     """
-    assert resolve_factory(FallbackChain.metadata.factory) is FallbackChain
     assert (
-        resolve_factory(OpenAICompatibleProvider.metadata.factory)
-        is OpenAICompatibleProvider
+        resolve_factory(FallbackChainAdapter.metadata.factory) is FallbackChainAdapter
+    )
+    assert (
+        resolve_factory(OpenAICompatibleAdapter.metadata.factory)
+        is OpenAICompatibleAdapter
     )
 
 
@@ -107,8 +109,8 @@ def test_the_moved_classes_are_not_in_the_resolution_catalog() -> None:
 
     The catalog instantiates a factory with **no arguments** and then
     runs its health check; an adapter that fails that health check cannot
-    be activated. ``FallbackChain()`` is an empty chain and
-    ``OpenAICompatibleProvider()`` has no configuration, so both are
+    be activated. ``FallbackChainAdapter()`` is an empty chain and
+    ``OpenAICompatibleAdapter()`` has no configuration, so both are
     permanently unhealthy and neither can ever be resolved by provider
     name.
 
@@ -124,7 +126,7 @@ def test_the_moved_classes_are_not_in_the_resolution_catalog() -> None:
 
 def test_the_moved_classes_are_still_discoverable_as_adapters() -> None:
     """Conformance is by shape: the metadata is what a validator reads."""
-    for cls in (FallbackChain, OpenAICompatibleProvider):
+    for cls in (FallbackChainAdapter, OpenAICompatibleAdapter):
         metadata = cls.metadata
         assert metadata.category == "llm"
         assert metadata.factory
@@ -137,12 +139,12 @@ def test_the_moved_classes_are_still_discoverable_as_adapters() -> None:
 
 
 def test_provider_constructs_without_arguments() -> None:
-    provider = OpenAICompatibleProvider()
+    provider = OpenAICompatibleAdapter()
     assert provider.name == ""
 
 
 def test_fallback_chain_constructs_without_arguments() -> None:
-    chain = FallbackChain()
+    chain = FallbackChainAdapter()
     assert chain._providers == []
 
 
@@ -153,7 +155,7 @@ def test_fallback_chain_constructs_without_arguments() -> None:
 
 async def test_provider_init_warms_the_client_up() -> None:
     client = MagicMock()
-    provider = OpenAICompatibleProvider()
+    provider = OpenAICompatibleAdapter()
     provider._config = ProviderConfig(name="minimax", base_url="https://127.0.0.1/v1")
 
     with patch.dict(sys.modules, {"openai": _mock_openai(client)}):
@@ -174,7 +176,7 @@ async def test_provider_init_is_idempotent() -> None:
 
 
 async def test_provider_init_without_configuration_is_a_no_op() -> None:
-    provider = OpenAICompatibleProvider()
+    provider = OpenAICompatibleAdapter()
     await provider.init()
     assert provider._client is None
 
@@ -233,7 +235,7 @@ async def test_provider_cleanup_never_raises() -> None:
 
 async def test_fallback_chain_init_warms_every_provider() -> None:
     providers = [_mock_provider("p0"), _mock_provider("p1")]
-    chain = FallbackChain(providers)
+    chain = FallbackChainAdapter(providers)
 
     await chain.init()
 
@@ -246,7 +248,7 @@ async def test_fallback_chain_health_is_true_when_one_provider_answers() -> None
     healthy.health = AsyncMock(return_value=True)
     unhealthy = _mock_provider("unhealthy")
     unhealthy.health = AsyncMock(return_value=False)
-    chain = FallbackChain([unhealthy, healthy])
+    chain = FallbackChainAdapter([unhealthy, healthy])
 
     assert await chain.health() is True
 
@@ -254,19 +256,19 @@ async def test_fallback_chain_health_is_true_when_one_provider_answers() -> None
 async def test_fallback_chain_health_is_false_when_no_provider_answers() -> None:
     unhealthy = _mock_provider("unhealthy")
     unhealthy.health = AsyncMock(return_value=False)
-    chain = FallbackChain([unhealthy])
+    chain = FallbackChainAdapter([unhealthy])
 
     assert await chain.health() is False
 
 
 async def test_fallback_chain_health_is_false_with_no_providers() -> None:
-    assert await FallbackChain().health() is False
+    assert await FallbackChainAdapter().health() is False
 
 
 async def test_fallback_chain_health_never_raises() -> None:
     raising = _mock_provider("raising")
     raising.health = AsyncMock(side_effect=_TransportError("boom"))
-    chain = FallbackChain([raising])
+    chain = FallbackChainAdapter([raising])
 
     assert await chain.health() is False
 
@@ -276,7 +278,7 @@ async def test_fallback_chain_init_is_fault_tolerant() -> None:
     failing = _mock_provider("failing")
     failing.init = AsyncMock(side_effect=_TransportError("boom"))
     working = _mock_provider("working")
-    chain = FallbackChain([failing, working])
+    chain = FallbackChainAdapter([failing, working])
 
     with pytest.raises(Exception) as excinfo:
         await chain.init()
@@ -287,7 +289,7 @@ async def test_fallback_chain_init_is_fault_tolerant() -> None:
 
 async def test_fallback_chain_cleanup_releases_every_provider() -> None:
     providers = [_mock_provider("p0"), _mock_provider("p1")]
-    chain = FallbackChain(providers)
+    chain = FallbackChainAdapter(providers)
 
     await chain.cleanup()
 
@@ -298,7 +300,7 @@ async def test_fallback_chain_cleanup_releases_every_provider() -> None:
 async def test_fallback_chain_cleanup_never_raises() -> None:
     raising = _mock_provider("raising")
     raising.cleanup = AsyncMock(side_effect=_TransportError("boom"))
-    chain = FallbackChain([raising])
+    chain = FallbackChainAdapter([raising])
 
     await chain.cleanup()
 
@@ -308,4 +310,4 @@ def test_public_health_check_is_kept_on_the_provider() -> None:
 
     The protocol adds ``health``; it does not rename the existing method.
     """
-    assert hasattr(OpenAICompatibleProvider, "health_check")
+    assert hasattr(OpenAICompatibleAdapter, "health_check")

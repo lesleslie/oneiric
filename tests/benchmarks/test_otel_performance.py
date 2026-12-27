@@ -45,7 +45,7 @@ async def bench_error_search_1k(benchmark, otel_adapter_with_1k_traces):
 @pytest.fixture
 async def otel_adapter_with_1k_traces(otel_db_session):
     """Create adapter with 1K synthetic traces for benchmarking."""
-    from oneiric.adapters.observability.migrations import create_otel_schema
+    from oneiric.observability.migrations import create_otel_schema
 
     # Create schema
     await create_otel_schema(otel_db_session)
@@ -74,7 +74,7 @@ async def otel_adapter_with_1k_traces(otel_db_session):
     await otel_db_session.commit()
 
     # Create a mock adapter with QueryService
-    from oneiric.adapters.observability.queries import QueryService
+    from oneiric.observability.queries import QueryService
 
     class MockAdapter:
         def __init__(self, session):

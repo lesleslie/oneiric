@@ -53,7 +53,7 @@ def builtin_adapter_metadata() -> list[AdapterMetadata]:
     from .graph import ArangoDBGraphAdapter, DuckDBPGQAdapter, Neo4jGraphAdapter
     from .http import AioHTTPAdapter, HTTPClientAdapter
     from .identity import Auth0IdentityAdapter
-    from .llm import AnthropicLLM, OpenAILLMAdapter
+    from .llm import AnthropicLLMAdapter, OpenAILLMAdapter
     from .llm.bifrost import BifrostLLMRouter
     from .messaging import (
         APNSPushAdapter,
@@ -128,7 +128,7 @@ def builtin_adapter_metadata() -> list[AdapterMetadata]:
         QdrantAdapter.metadata,
         OpenAIEmbeddingAdapter.metadata,
         OpenAILLMAdapter.metadata,
-        AnthropicLLM.metadata,
+        AnthropicLLMAdapter.metadata,
         Auth0IdentityAdapter.metadata,
         EnvSecretAdapter.metadata,
         FileSecretAdapter.metadata,

@@ -43,7 +43,7 @@ CREDENTIAL_HEADERS = frozenset(
 )
 
 
-class OpenAICompatibleProvider:
+class OpenAICompatibleAdapter:
     """Single provider using the OpenAI-compatible API.
 
     The `openai` package is an optional dependency. It is lazy-imported
@@ -53,7 +53,7 @@ class OpenAICompatibleProvider:
     metadata: ClassVar[AdapterMetadata] = AdapterMetadata(
         category="llm",
         provider="openai-compatible",
-        factory="oneiric.adapters.llm.provider: OpenAICompatibleProvider",
+        factory="oneiric.adapters.llm.provider: OpenAICompatibleAdapter",
         description=(
             "OpenAI-compatible chat-completions transport used by the "
             "fallback chain for MiniMax and llama-server providers"
@@ -102,7 +102,7 @@ class OpenAICompatibleProvider:
             import openai  # ty: ignore[import-not-found, unused-ignore-comment]
         except ImportError as e:
             msg = (
-                "openai package required for OpenAICompatibleProvider. "
+                "openai package required for OpenAICompatibleAdapter. "
                 "Install it in the consuming project -- oneiric exposes it "
                 "as the 'llm' dependency-group (uv sync --group llm)."
             )
@@ -135,7 +135,7 @@ class OpenAICompatibleProvider:
             return openai.AsyncOpenAI(
                 api_key=config.api_key.get_secret_value(),
                 base_url=config.base_url,
-                max_retries=0,  # retries handled by FallbackChain
+                max_retries=0,  # retries handled by FallbackChainAdapter
                 timeout=config.timeout_seconds,
                 default_headers=extra_headers,
             )
@@ -206,7 +206,7 @@ class OpenAICompatibleProvider:
                   When 'task_type' is present and this provider has a
                   matching task_routing entry, that model is used instead
                   of task['model'], enabling per-provider model selection
-                  from a single FallbackChain call.
+                  from a single FallbackChainAdapter call.
 
         Returns:
             Dict with 'content', 'provider', 'model', 'usage', and -- when

@@ -476,7 +476,7 @@ To avoid double-bookkeeping with neighbors, Oneiric intentionally **does
 not** store:
 
 - **Reflections / conversations / knowledge graphs** — those live in Session-Buddy; Oneiric has no embedding store of its own.
-- **OTel traces** — those live in Akosha's `HotStore` and Mahavishnu's `OtelIngester`. Oneiric has `oneiric.adapters.observability.OTelStorageAdapter` which is the *factory* used by other components, not a store.
+- **OTel traces** — those live in Akosha's `HotStore` and Mahavishnu's `OtelIngester`. Oneiric has `oneiric.observability.OTelStorageAdapter` which is the *factory* used by other components, not a store.
 - **Pool / worker runtime state** — Mahavishnu owns that; Oneiric has `DomainActivityStore` for the per-`(domain, key)` pause/drain state, but no worker or pool concept.
 - **Routing decisions** — Mahavishnu's `RoutingDecisionBuffer`.
 - **Skill memory** — Session-Buddy's `distilled_skills`.

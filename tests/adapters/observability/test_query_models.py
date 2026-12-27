@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from oneiric.adapters.observability.types import (
+from oneiric.observability.types import (
     LogEntry,
     MetricPoint,
     TraceContext,
@@ -80,7 +80,7 @@ def test_metric_point_model_success():
 
 def test_trace_context_model_success():
     """Test TraceContext model with nested data."""
-    from oneiric.adapters.observability.types import TraceData
+    from oneiric.observability.types import TraceData
 
     now = datetime.now(UTC)
     trace = TraceData(

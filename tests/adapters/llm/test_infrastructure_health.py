@@ -4,7 +4,7 @@ REQ-BIFROST-018 (Phase 0). Before adding a new adapter to the
 oneiric catalog, confirm the existing catalog is healthy — the
 ``builtin_adapter_metadata()`` list loads without error, the eager
 import path on ``oneiric.adapters.bootstrap`` works in a clean venv,
-and the existing LLM adapters (``AnthropicLLM``, ``OpenAILLMAdapter``)
+and the existing LLM adapters (``AnthropicLLMAdapter``, ``OpenAILLMAdapter``)
 have valid ``AdapterMetadata``.
 
 This test runs as part of the regular test suite. If it ever fails,
@@ -19,7 +19,7 @@ from oneiric.adapters.bootstrap import (
     builtin_adapter_metadata,
     register_builtin_adapters,
 )
-from oneiric.adapters.llm.anthropic import AnthropicLLM
+from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
 from oneiric.adapters.llm.openai import OpenAILLMAdapter
 from oneiric.core.resolution import Resolver
 
@@ -31,7 +31,7 @@ def test_builtin_metadata_loads() -> None:
 
 
 def test_anthropic_metadata_present() -> None:
-    """``AnthropicLLM`` is in the catalog (the reference shape the new
+    """``AnthropicLLMAdapter`` is in the catalog (the reference shape the new
     router mirrors per REQ-BIFROST-019).
     """
     providers = {m.provider for m in builtin_adapter_metadata()}
@@ -63,8 +63,8 @@ def test_existing_llm_metadata_shape_is_valid() -> None:
     ``category``, ``provider``, and ``factory``. The new router
     follows the same shape (REQ-BIFROST-019).
 
-    The moved chaining layer (``FallbackChain``,
-    ``OpenAICompatibleProvider``) is deliberately **not** in this catalog:
+    The moved chaining layer (``FallbackChainAdapter``,
+    ``OpenAICompatibleAdapter``) is deliberately **not** in this catalog:
     they are consumer-constructed, and a catalog entry could never be
     activated.
     """
@@ -78,9 +78,9 @@ def test_existing_llm_metadata_shape_is_valid() -> None:
 
 
 def test_anthropic_llm_importable() -> None:
-    """The AnthropicLLM class is importable (eager import path works)."""
-    assert AnthropicLLM.metadata is not None
-    assert AnthropicLLM.metadata.provider == "anthropic"
+    """The AnthropicLLMAdapter class is importable (eager import path works)."""
+    assert AnthropicLLMAdapter.metadata is not None
+    assert AnthropicLLMAdapter.metadata.provider == "anthropic"
 
 
 def test_openai_llm_importable() -> None:
