@@ -29,7 +29,11 @@ from oneiric.routing import (
 )
 
 from .auth import verify_token
-from .surfaces import surface_for_path, upstream_suffix_for_path
+from .surfaces import (
+    SURFACE_ENDPOINTS,
+    surface_for_path,
+    upstream_suffix_for_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -273,12 +277,11 @@ def build_app(
             operator layers when omitted.
         transport: Optional httpx2 transport, used by tests.
     """
-    app = Starlette(
-        routes=[
-            Route("/health", _health, methods=["GET"]),
-            Route("/{path:path}", _proxy, methods=["POST"]),
-        ]
+    routes = [Route("/health", _health, methods=["GET"])]
+    routes.extend(
+        Route(path, _proxy, methods=["POST"]) for _surface, path in SURFACE_ENDPOINTS
     )
+    app = Starlette(routes=routes)
     app.state.catalogue = catalogue if catalogue is not None else load_catalogue()
     app.state.transport = transport
     return app

@@ -6,6 +6,7 @@ from oneiric.routing import Surface
 
 __all__ = [
     "SURFACE_BASE_PATHS",
+    "SURFACE_ENDPOINTS",
     "surface_for_path",
     "upstream_suffix_for_path",
 ]
@@ -14,6 +15,16 @@ __all__ = [
 SURFACE_BASE_PATHS: dict[Surface, str] = {
     Surface.ANTHROPIC: "/anthropic",
     Surface.OPENAI: "/v1",
+}
+
+#: Exact ingress endpoints and the suffix appended to a provider's base URL.
+SURFACE_ENDPOINTS: dict[tuple[Surface, str], str] = {
+    (Surface.ANTHROPIC, "/anthropic/v1/messages"): "/v1/messages",
+    (
+        Surface.ANTHROPIC,
+        "/anthropic/v1/messages/count_tokens",
+    ): "/v1/messages/count_tokens",
+    (Surface.OPENAI, "/v1/chat/completions"): "/chat/completions",
 }
 
 
@@ -33,10 +44,7 @@ def upstream_suffix_for_path(surface: Surface, path: str) -> str:
     example ``https://api.minimax.io/anthropic``), so an ingress path
     ``/anthropic/v1/messages`` maps to the suffix ``/v1/messages``.
     """
-    prefix = SURFACE_BASE_PATHS[surface]
-    if not (path == prefix or path.startswith(f"{prefix}/")):
-        raise ValueError(f"path {path!r} is not on the {surface.value} surface")
-    suffix = path[len(prefix) :]
-    if not suffix or suffix == "/":
-        raise ValueError(f"path {path!r} does not name an upstream endpoint")
-    return suffix if suffix.startswith("/") else f"/{suffix}"
+    suffix = SURFACE_ENDPOINTS.get((surface, path))
+    if suffix is None:
+        raise ValueError(f"path {path!r} is not a supported {surface.value} endpoint")
+    return suffix
