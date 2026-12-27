@@ -251,17 +251,27 @@ class LLMSettings(BaseModel):
             return None
         return config
 
-    def get_enabled_providers(self) -> list[ProviderConfig]:
-        """Return providers in fallback_chain order, excluding disabled or key-missing ones.
+    def _chain_order(self) -> list[str]:
+        """Order providers with ``default_provider`` at the head of the chain."""
+        order = list(self.fallback_chain)
+        default = self.default_provider
+        if default and default in self.providers:
+            order = [default, *(name for name in order if name != default)]
+        return order
 
-        Every declared provider is validated first, not only the
-        ``fallback_chain`` members: a declaration the operator file carries
-        outside the chain (``runpod_public``) has to fail here rather than
-        the first time something asks for it.
+    def get_enabled_providers(self) -> list[ProviderConfig]:
+        """Return providers in chain order, excluding disabled or key-missing ones.
+
+        ``default_provider`` is the head of the chain when it names a declared
+        provider, followed by the remaining ``fallback_chain`` entries. Every
+        declared provider is validated first, not only the chain members: a
+        declaration the operator file carries outside the chain
+        (``runpod_public``) has to fail here rather than the first time
+        something asks for it.
         """
         self.validate_providers()
         result = []
-        for name in self.fallback_chain:
+        for name in self._chain_order():
             raw = self.providers.get(name)
             if raw is None:
                 logger.warning(

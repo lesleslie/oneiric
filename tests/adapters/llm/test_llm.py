@@ -608,6 +608,39 @@ class TestLLMSettings:
         # Chain order wins over priority order
         assert names == ["tier_c", "tier_a", "tier_b"]
 
+    def test_get_enabled_providers_puts_default_provider_first(
+        self, tmp_path: Path
+    ) -> None:
+        content = {
+            "default_provider": "tier_b",
+            "fallback_chain": ["tier_a", "tier_b", "tier_c"],
+            "tier_a": {
+                "enabled": True,
+                "base_url": "",
+                "api_key": "",
+                "require_auth": False,
+            },
+            "tier_b": {
+                "enabled": True,
+                "base_url": "",
+                "api_key": "",
+                "require_auth": False,
+            },
+            "tier_c": {
+                "enabled": True,
+                "base_url": "",
+                "api_key": "",
+                "require_auth": False,
+            },
+        }
+        path = tmp_path / "default_provider_order.yaml"
+        path.write_text(yaml.dump(content))
+        settings = LLMSettings.from_yaml(path)
+
+        names = [p.name for p in settings.get_enabled_providers()]
+
+        assert names == ["tier_b", "tier_a", "tier_c"]
+
     def test_get_enabled_providers_excludes_disabled(self, tmp_path: Path) -> None:
         content = {
             "fallback_chain": ["active", "disabled"],
