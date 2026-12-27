@@ -3,8 +3,8 @@ revision = 5
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
 ]
 
@@ -1019,7 +1019,7 @@ wheels = [
 
 [[package]]
 name = "crackerjack"
-version = "0.97.0"
+version = "0.97.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiofiles" },
@@ -1084,9 +1084,9 @@ dependencies = [
     { name = "watchdog" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/53/bc/2d5e1a6bf6d7d0ddb928310266eca45c0358e469df85fbbb60f179e530a0/crackerjack-0.97.0.tar.gz", hash = "sha256:69a9c69ff2dc9f5f299b82f2fd02f0e5c1558d47755aefbba6c8fdbd71eb0d2c", size = 3292349, upload-time = "2026-12-27T07:47:37.735Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/22/93/f97195a308e0b3ddfc4a5514076dd2cebe5501dacacf7b710027407c011d/crackerjack-0.97.1.tar.gz", hash = "sha256:03a7ea9ea498304feff7dee4aedecb4c32fdaa74980de615a59459a01fcc9ca0", size = 3292949, upload-time = "2026-12-27T13:28:47.047Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/29/6b/4c0f99b00223ba45b904d78dba7baa93b8b1437c4cdb69d4b90eaddf04d2/crackerjack-0.97.0-py3-none-any.whl", hash = "sha256:c7f2ea2afed3e3a189b471c59faca33bf9256aa9c84e84b0cd9ddb04d0b0667f", size = 1333481, upload-time = "2026-12-27T07:47:35.406Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/43/c887dd0a54d060d8bef47229365f59cfb5fb4b98a639a6044cab990796c7/crackerjack-0.97.1-py3-none-any.whl", hash = "sha256:2d643c77c95c5ceed7b1b5c0593a3be5815dcd6a089dd08d31591d7e50de3fd4", size = 1333592, upload-time = "2026-12-27T13:28:44.912Z" },
 ]
 
 [[package]]
@@ -3296,7 +3296,7 @@ wheels = [
 
 [[package]]
 name = "oneiric"
-version = "0.42.2"
+version = "0.42.3"
 source = { editable = "." }
 dependencies = [
     { name = "aioboto3" },
@@ -3551,7 +3551,7 @@ database-mysql = [{ name = "aiomysql", specifier = ">=0.3.2" }]
 database-postgres = [{ name = "asyncpg", specifier = ">=0.31.0" }]
 database-sqlite = [{ name = "aiosqlite", specifier = ">=0.22.1" }]
 dev = [
-    { name = "crackerjack", specifier = ">=0.89.2" },
+    { name = "crackerjack", specifier = ">=0.97.1" },
     { name = "fakeredis", specifier = ">=2.21.0" },
     { name = "filelock", specifier = ">=3.29.4" },
     { name = "freezegun", specifier = ">=1.5.5" },

@@ -311,17 +311,3 @@ def test_public_health_check_is_kept_on_the_provider() -> None:
     The protocol adds ``health``; it does not rename the existing method.
     """
     assert hasattr(OpenAICompatibleAdapter, "health_check")
-
-
-def test_legacy_adapter_names_alias_the_adapters() -> None:
-    """Released consumers still import the pre-rename class names."""
-    from oneiric.adapters.llm import (
-        AnthropicLLM,
-        FallbackChain,
-        OpenAICompatibleProvider,
-    )
-    from oneiric.adapters.llm.anthropic import AnthropicLLMAdapter
-
-    assert FallbackChain is FallbackChainAdapter
-    assert OpenAICompatibleProvider is OpenAICompatibleAdapter
-    assert AnthropicLLM is AnthropicLLMAdapter
