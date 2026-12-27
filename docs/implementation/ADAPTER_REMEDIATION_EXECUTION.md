@@ -35,7 +35,7 @@ ______________________________________________________________________
 ### Track A – Registration & Metadata
 
 1. ✅ Extend `builtin_adapter_metadata()` with DuckDB + AI/vector entries (done in `oneiric/adapters/bootstrap.py`).
-2. ✅ Add smoke coverage that instantiates each new adapter via `AdapterBridge` (shipped: `tests/adapters/test_bootstrap_metadata.py`, `tests/adapters/test_duckdb_adapter.py`, `tests/adapters/vector/test_{pinecone,qdrant}_adapter.py`, `tests/adapters/embedding/test_{openai_embeddings,embedding_interface}.py`, `tests/adapters/test_observability_embeddings.py`; CLI transcript captured).
+2. ✅ Add smoke coverage that instantiates each new adapter via `AdapterBridge` (shipped: `tests/adapters/test_bootstrap_metadata.py`, `tests/adapters/test_duckdb_adapter.py`, `tests/adapters/vector/test_{pinecone,qdrant}_adapter.py`, `tests/adapters/embedding/test_{openai_embeddings,embedding_interface}.py`, `tests/observability/test_embedding_service.py`; CLI transcript captured).
 
 ### Track B – Dependencies & Packaging
 

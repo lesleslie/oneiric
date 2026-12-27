@@ -316,8 +316,8 @@ ______________________________________________________________________
 - ✅ Base classes implemented with full type hints
 - ✅ Unit tests for vector adapters (shipped: `tests/adapters/vector/test_{pinecone,qdrant}_adapter.py`)
 - ✅ Unit tests for DuckDB adapter (shipped: `tests/adapters/test_duckdb_adapter.py`)
-- ✅ Unit tests for embedding adapters (shipped: `tests/adapters/embedding/test_{openai_embeddings,embedding_interface}.py` + `tests/adapters/test_observability_embeddings.py`)
-- ✅ Integration tests (shipped: `tests/adapters/observability/test_otel_integration.py`)
+- ✅ Unit tests for embedding adapters (shipped: `tests/adapters/embedding/test_{openai_embeddings,embedding_interface}.py` + `tests/observability/test_embedding_service.py`)
+- ✅ Integration tests (shipped: `tests/observability/test_otel_integration.py`)
 
 ### Test Requirements (from ACB)
 

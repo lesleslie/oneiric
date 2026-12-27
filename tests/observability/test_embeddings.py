@@ -1,8 +1,8 @@
 """Public-behavior tests for EmbeddingService trace helpers.
 
 The hybrid chain itself is exercised in
-``tests/adapters/observability/test_embedding_settings.py`` and
-``tests/adapters/test_observability_embeddings.py``. This file focuses on
+``tests/observability/test_embedding_settings.py`` and
+``tests/observability/test_embedding_service.py``. This file focuses on
 the trace-text construction helpers (``_build_text_from_trace``,
 ``_generate_cache_key``).
 

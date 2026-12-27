@@ -1,7 +1,8 @@
 """Tests for EmbeddingService public behavior + trace-text helpers.
 
 The hybrid chain itself is exercised in
-``tests/adapters/observability/test_hybrid_embeddings.py``; this file
+``tests/observability/test_embeddings.py`` and
+``tests/observability/test_embedding_settings.py``; this file
 focuses on the legacy surface that ``otel_ingester`` and similar
 callers depend on:
 

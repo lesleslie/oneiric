@@ -668,7 +668,7 @@ def _build_provider_with_mock_openai(
         return OpenAICompatibleAdapter(config)
 
 
-class TestOpenAICompatibleProvider:
+class TestOpenAICompatibleAdapter:
     """Tests for OpenAICompatibleAdapter with mocked openai import."""
 
     @pytest.fixture
@@ -1203,7 +1203,7 @@ class _SimulatedProviderFailure(Exception):
     """
 
 
-class TestFallbackChainRetry:
+class TestFallbackChainAdapterRetry:
     @pytest.mark.asyncio
     async def test_retries_within_tier_before_advancing(self) -> None:
         """FallbackChainAdapter retries 3x within a tier before falling back."""
@@ -1306,7 +1306,7 @@ class TestFallbackChainRetry:
             await chain.execute({"model": "m", "messages": []})
 
 
-class TestFallbackChain:
+class TestFallbackChainAdapter:
     """Tests for FallbackChainAdapter."""
 
     @pytest.mark.asyncio
@@ -1524,8 +1524,8 @@ class TestFallbackChain:
 # ---------------------------------------------------------------------------
 
 
-class TestFallbackChainEdgeCases:
-    """Edge cases for FallbackChainAdapter not covered in the main TestFallbackChain suite."""
+class TestFallbackChainAdapterEdgeCases:
+    """Edge cases for FallbackChainAdapter beyond the main adapter test suite."""
 
     @pytest.mark.asyncio
     async def test_cancelled_error_propagates_immediately(self) -> None:

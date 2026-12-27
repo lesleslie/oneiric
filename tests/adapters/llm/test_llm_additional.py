@@ -74,7 +74,7 @@ def _mock_openai_module() -> MagicMock:
     return module
 
 
-class TestOpenAICompatibleProviderNoAuth:
+class TestOpenAICompatibleAdapterNoAuth:
     def test_constructor_uses_no_auth_headers_when_auth_disabled(self) -> None:
         from oneiric.adapters.llm.provider import OpenAICompatibleAdapter
 

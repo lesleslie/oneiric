@@ -79,7 +79,7 @@ async def test_embedding_service_branches(monkeypatch) -> None:
 
     The old sentence-transformers-specific branches were removed when
     the chain replaced the eager model loader. New branches live in
-    ``tests/adapters/observability/test_embedding_settings.py`` (probe
+    ``tests/observability/test_embedding_settings.py`` (probe
     chain, encode delegation, hard failure).
     """
     service = EmbeddingService()

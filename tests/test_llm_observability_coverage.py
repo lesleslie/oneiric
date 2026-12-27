@@ -1039,7 +1039,7 @@ class TestAnthropicLLMSettings:
         assert s.thinking_budget_tokens == 20000
 
 
-class TestAnthropicLLMInit:
+class TestAnthropicLLMAdapterInit:
     """Coverage for AnthropicLLMAdapter constructor."""
 
     def test_init_default(self) -> None:
