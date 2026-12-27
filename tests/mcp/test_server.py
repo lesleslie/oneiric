@@ -112,6 +112,7 @@ class TestBuildMcpServer:
             auth_config=auth_config,
             providers=providers,
             processor=_FakeProcessor(),
+            seed_builtin_catalog=False,
         )
         # fastmcp.FastMCP exposes a `.name` attribute.
         assert mcp.name == "oneiric"
@@ -134,6 +135,7 @@ class TestBuildMcpServer:
             store=store,
             processor=_FakeProcessor(),
             health_feeds=feeds,
+            seed_builtin_catalog=False,
         )
         tool = next(
             t for t in await mcp.list_tools() if t.name == "oneiric_read_settings"
@@ -162,6 +164,7 @@ class TestBuildMcpServer:
             store=store,
             processor=_FakeProcessor(),
             health_feeds=feeds,
+            seed_builtin_catalog=False,
         )
         tool = next(
             t for t in await mcp.list_tools() if t.name == "oneiric_report_runtime"
@@ -200,6 +203,7 @@ class TestSubstrateTools:
             store=store,
             processor=processor or _FakeProcessor(),
             health_feeds=feeds,
+            seed_builtin_catalog=False,
         )
         return mcp, store, feeds
 
@@ -409,6 +413,7 @@ class TestSchedulerTool:
             store=store,
             processor=processor,
             health_feeds=feeds,
+            seed_builtin_catalog=False,
         )
 
     async def _tool(self, mcp: FastMCP, name: str) -> Any:
@@ -487,6 +492,7 @@ class TestHealthRoute:
             store=store,
             processor=_FakeProcessor(),
             health_feeds=feeds,
+            seed_builtin_catalog=False,
         )
         # FastMCP exposes the underlying Starlette ASGI app via .http_app().
         # custom_route() decorators add routes to that app, bypassing the

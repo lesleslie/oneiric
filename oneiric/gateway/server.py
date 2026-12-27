@@ -45,7 +45,7 @@ _HOP_BY_HOP_HEADERS = frozenset(
         "keep-alive",
         "proxy-authenticate",
         "proxy-authorization",
-        "te",
+        "te",  # codespell:ignore te — HTTP hop-by-hop header (RFC 9110)
         "trailers",
         "transfer-encoding",
         "upgrade",

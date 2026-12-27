@@ -1,12 +1,22 @@
-"""Unit tests for OneiricAdapterRegistry.set_runtime_facts_async.
+"""Unit tests for OneiricAdapterRegistry runtime facts and provenance.
 
-REQ-RCR-008: caller must have an existing catalog entry; runtime_facts
-is sanitized server-side before persistence (secret-shaped keys → "<redacted>",
-URL userinfo scrubbed, redacted_secrets list attached).
+REQ-RCR-008: ``set_runtime_facts_async`` requires an existing catalog
+entry; runtime_facts is sanitized server-side before persistence
+(secret-shaped keys → "<redacted>", URL userinfo scrubbed,
+redacted_secrets list attached).
+
+Plan #16 Task 6: ``record_runtime_facts_async`` auto-registers a full
+record with ``origin``/``reported_by``/``runtime_reported_at``
+provenance, ``store_adapter_async`` marks new records ``origin="stored"``
+and never touches runtime fields, and ``count_with_runtime_facts_async``
+counts records with non-empty facts.
 """
 
 from __future__ import annotations
 
+import asyncio
+import inspect
+import json
 from pathlib import Path
 
 import pytest
@@ -15,6 +25,7 @@ from oneiric.mcp.adapter_registry import (
     OneiricAdapterRegistry,
     _sanitize_runtime_facts,
 )
+from oneiric.mcp.catalog_sync import sync_builtin_catalog
 
 
 class TestSanitizeRuntimeFacts:
@@ -27,9 +38,7 @@ class TestSanitizeRuntimeFacts:
         assert out["redacted_secrets"] == ["access_token"]
 
     def test_redacts_recursively_nested(self) -> None:
-        out = _sanitize_runtime_facts(
-            {"nested": {"api_key": "k", "host": "h"}}
-        )
+        out = _sanitize_runtime_facts({"nested": {"api_key": "k", "host": "h"}})
         assert out["nested"]["api_key"] == "<redacted>"
         assert out["nested"]["host"] == "h"
         assert "nested.api_key" in out["redacted_secrets"]
@@ -89,9 +98,7 @@ class TestSetRuntimeFactsAsync:
         assert record["runtime_facts"]["healthy"] is True
 
     @pytest.mark.asyncio
-    async def test_raises_keyerror_when_adapter_missing(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_raises_keyerror_when_adapter_missing(self, tmp_path: Path) -> None:
         registry = OneiricAdapterRegistry(root=tmp_path)
         with pytest.raises(KeyError, match="Adapter not found"):
             await registry.set_runtime_facts_async(
@@ -138,9 +145,7 @@ class TestSetRuntimeFactsAsync:
         assert rf["redacted_secrets"] == ["access_token"]
 
     @pytest.mark.asyncio
-    async def test_to_dict_includes_runtime_facts_field(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_to_dict_includes_runtime_facts_field(self, tmp_path: Path) -> None:
         registry = OneiricAdapterRegistry(root=tmp_path)
         await registry.store_adapter_async(
             domain="adapter",
@@ -159,3 +164,283 @@ class TestSetRuntimeFactsAsync:
         assert record is not None
         assert "runtime_facts" in record
         assert record["runtime_facts"] == {}
+
+
+class TestRecordRuntimeFactsAsync:
+    """Auto-register on report (Plan #16 Task 6)."""
+
+    @pytest.mark.asyncio
+    async def test_record_runtime_facts_auto_registers_full_record(
+        self, tmp_path: Path
+    ) -> None:
+        registry = OneiricAdapterRegistry(root=tmp_path)
+
+        adapter_id, created, count = await registry.record_runtime_facts_async(
+            domain="component",
+            key="crackerjack",
+            provider="crackerjack",
+            runtime_facts={"tools": 3},
+            caller_component="crackerjack",
+        )
+
+        assert adapter_id == "component:crackerjack:crackerjack"
+        assert created is True
+        assert count == 1
+        record = json.loads((tmp_path / "adapter_registry.json").read_text())[
+            adapter_id
+        ]
+        assert record["origin"] == "reported"
+        assert record["reported_by"] == "crackerjack"
+        assert record["runtime_reported_at"]
+        full = await registry.get_adapter_async(
+            domain="component", key="crackerjack", provider="crackerjack"
+        )
+        assert full is not None
+        # raw file omits schema_version/adapter_id; the API includes them
+        assert {
+            "schema_version",
+            "adapter_id",
+            "domain",
+            "key",
+            "provider",
+            "version",
+            "factory_path",
+            "config",
+            "dependencies",
+            "capabilities",
+            "metadata",
+            "env",
+            "created_at",
+            "updated_at",
+            "health_status",
+            "last_health_check",
+            "runtime_facts",
+        }.issubset(full)
+
+    @pytest.mark.asyncio
+    async def test_second_report_preserves_origin_and_reported_by(
+        self, tmp_path: Path
+    ) -> None:
+        registry = OneiricAdapterRegistry(root=tmp_path)
+        await registry.record_runtime_facts_async(
+            domain="component",
+            key="akosha",
+            provider="akosha",
+            runtime_facts={"tools": 1},
+            caller_component="akosha",
+        )
+
+        adapter_id, created, count = await registry.record_runtime_facts_async(
+            domain="component",
+            key="akosha",
+            provider="akosha",
+            runtime_facts={"tools": 2},
+            caller_component="someone-else",
+        )
+
+        assert adapter_id == "component:akosha:akosha"
+        assert created is False
+        assert count == 1
+        record = await registry.get_adapter_async(
+            domain="component", key="akosha", provider="akosha"
+        )
+        assert record is not None
+        assert record["origin"] == "reported"
+        # reported_by is only set when previously empty
+        assert record["reported_by"] == "akosha"
+        assert record["runtime_facts"] == {"tools": 2}
+
+    @pytest.mark.asyncio
+    async def test_record_runtime_facts_sanitizes_before_persisting(
+        self, tmp_path: Path
+    ) -> None:
+        registry = OneiricAdapterRegistry(root=tmp_path)
+
+        await registry.record_runtime_facts_async(
+            domain="component",
+            key="session-buddy",
+            provider="session-buddy",
+            runtime_facts={"api_key": "sk-secret", "endpoint": "https://u:p@x/y"},
+            caller_component="session-buddy",
+        )
+
+        record = await registry.get_adapter_async(
+            domain="component", key="session-buddy", provider="session-buddy"
+        )
+        assert record is not None
+        assert record["runtime_facts"]["api_key"] == "<redacted>"
+        assert record["runtime_facts"]["endpoint"] == "https://***@x/y"
+        assert record["runtime_facts"]["redacted_secrets"] == ["api_key"]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_record_runtime_facts_do_not_lose_entries(
+        self, tmp_path: Path
+    ) -> None:
+        registry = OneiricAdapterRegistry(root=tmp_path)
+
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                *[
+                    registry.record_runtime_facts_async(
+                        domain="component",
+                        key=f"c{i}",
+                        provider=f"c{i}",
+                        runtime_facts={"i": i},
+                        caller_component="x",
+                    )
+                    for i in range(20)
+                ]
+            ),
+            timeout=10,
+        )
+
+        assert await registry.count_with_runtime_facts_async() == 20
+        # counts are computed inside the lock
+        assert sorted(r[2] for r in results) == list(range(1, 21))
+
+
+class TestProvenance:
+    """``origin`` / ``reported_by`` / ``runtime_reported_at`` provenance."""
+
+    @pytest.mark.asyncio
+    async def test_store_adapter_sets_origin_stored_and_update_preserves_runtime_fields(
+        self, tmp_path: Path
+    ) -> None:
+        registry = OneiricAdapterRegistry(root=tmp_path)
+        await registry.store_adapter_async(
+            domain="adapter",
+            key="demo",
+            provider="local",
+            version="1.0.0",
+            factory_path="oneiric.adapters.demo:build",
+            config={},
+            dependencies=[],
+            capabilities=["read"],
+            metadata={},
+        )
+        stored = await registry.get_adapter_async(
+            domain="adapter", key="demo", provider="local"
+        )
+        assert stored is not None
+        assert stored["origin"] == "stored"
+        assert stored["reported_by"] is None
+        assert stored["runtime_reported_at"] is None
+
+        await registry.record_runtime_facts_async(
+            domain="adapter",
+            key="demo",
+            provider="local",
+            runtime_facts={"tools": 2},
+            caller_component="crackerjack",
+        )
+        await registry.store_adapter_async(
+            domain="adapter",
+            key="demo",
+            provider="local",
+            version="1.1.0",
+            factory_path="oneiric.adapters.demo:build",
+            config={},
+            dependencies=[],
+            capabilities=["read"],
+            metadata={"changelog": "bump"},
+        )
+
+        updated = await registry.get_adapter_async(
+            domain="adapter", key="demo", provider="local"
+        )
+        assert updated is not None
+        assert updated["version"] == "1.1.0"
+        assert updated["origin"] == "stored"
+        assert updated["runtime_facts"] == {"tools": 2}
+        assert updated["runtime_reported_at"]
+        assert updated["reported_by"] == "crackerjack"
+
+    @pytest.mark.asyncio
+    async def test_set_runtime_facts_still_raises_and_store_adapter_cannot_touch_runtime_facts(
+        self, tmp_path: Path
+    ) -> None:
+        with pytest.raises(KeyError):
+            await OneiricAdapterRegistry(root=tmp_path).set_runtime_facts_async(
+                domain="c", key="x", provider="x", runtime_facts={}
+            )
+
+        assert (
+            "runtime_facts"
+            not in inspect.signature(
+                OneiricAdapterRegistry.store_adapter_async
+            ).parameters
+        )
+
+        registry = OneiricAdapterRegistry(root=tmp_path)
+        await registry.store_adapter_async(
+            domain="adapter",
+            key="demo",
+            provider="local",
+            version="1.0.0",
+            factory_path="oneiric.adapters.demo:build",
+            config={},
+            dependencies=[],
+            capabilities=[],
+            metadata={},
+        )
+        await registry.record_runtime_facts_async(
+            domain="adapter",
+            key="demo",
+            provider="local",
+            runtime_facts={"tools": 5},
+            caller_component="crackerjack",
+        )
+        before = await registry.get_adapter_async(
+            domain="adapter", key="demo", provider="local"
+        )
+        assert before is not None
+        reported_at = before["runtime_reported_at"]
+        assert reported_at
+
+        await registry.store_adapter_async(
+            domain="adapter",
+            key="demo",
+            provider="local",
+            version="2.0.0",
+            factory_path="oneiric.adapters.demo:build",
+            config={},
+            dependencies=[],
+            capabilities=[],
+            metadata={},
+        )
+
+        after = await registry.get_adapter_async(
+            domain="adapter", key="demo", provider="local"
+        )
+        assert after is not None
+        assert after["version"] == "2.0.0"
+        assert after["runtime_facts"] == {"tools": 5}
+        assert after["runtime_reported_at"] == reported_at
+        assert after["origin"] == "stored"
+
+    @pytest.mark.asyncio
+    async def test_count_with_runtime_facts_counts_non_empty_facts(
+        self, tmp_path: Path
+    ) -> None:
+        registry = OneiricAdapterRegistry(root=tmp_path)
+        sync_builtin_catalog(registry)
+        assert await registry.count_with_runtime_facts_async() == 0
+
+        await registry.record_runtime_facts_async(
+            domain="component",
+            key="crackerjack",
+            provider="crackerjack",
+            runtime_facts={"tools": 1},
+            caller_component="crackerjack",
+        )
+        assert await registry.count_with_runtime_facts_async() == 1
+
+        # an entry whose facts are empty does not count
+        await registry.record_runtime_facts_async(
+            domain="component",
+            key="empty",
+            provider="empty",
+            runtime_facts={},
+            caller_component="empty",
+        )
+        assert await registry.count_with_runtime_facts_async() == 1

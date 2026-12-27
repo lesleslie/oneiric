@@ -127,6 +127,7 @@ def _build_with_auth(tmp_path: Any, *, processor: Any = None) -> Any:
         store=store,
         processor=processor or _StubProcessor(),
         health_feeds=feeds,
+        seed_builtin_catalog=False,
     )
 
 
@@ -319,6 +320,7 @@ class TestSubstrateWritesRequireWritePermission:
             store=store,
             processor=_StubProcessor(),
             health_feeds=feeds,
+            seed_builtin_catalog=False,
         )
         tool = next(
             t for t in await mcp.list_tools() if t.name == "oneiric_schedule_task"
@@ -496,6 +498,7 @@ class TestTokenValidation:
             store=store,
             processor=_StubProcessor(),
             health_feeds=feeds,
+            seed_builtin_catalog=False,
         )
         with TestClient(mcp.http_app()) as client:
             init = client.post(

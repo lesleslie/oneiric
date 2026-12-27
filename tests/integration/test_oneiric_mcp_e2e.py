@@ -231,6 +231,9 @@ def oneiric_mcp(tmp_path: Path) -> Any:
         processor=_StubProcessor(),
         health_feeds=feeds,
         adapter_registry=adapter_registry,
+        # The adapter-registry e2e assertions count exactly the entries
+        # each test stores; seeding the builtin catalog would change them.
+        seed_builtin_catalog=False,
     )
 
     class _EnteredClient:

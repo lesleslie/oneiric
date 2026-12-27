@@ -142,7 +142,7 @@ async def otel_db_session():
         pytest.fail(
             "Configure PostgreSQL test authentication via PGPASSFILE or PGPASSWORD"
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — fixture: any other DB failure skips the test
         pytest.skip("PostgreSQL database not available - skipping integration test")
 
     engine = create_async_engine(
@@ -237,3 +237,32 @@ def reset_remote_breakers():
     yield
     rl._REMOTE_BREAKERS.clear()
     rl._REMOTE_BREAKERS.update(saved)
+
+
+# ---------------------------------------------------------------------------
+# Adapter registry isolation (Plan #16 Task 6)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def default_adapter_registry_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Redirect a default-rooted ``OneiricAdapterRegistry`` into ``tmp_path``.
+
+    ``build_mcp_server`` resolves ``~/.oneiric/adapter_registry.json`` when a
+    caller injects no registry, and it seeds the builtin catalog into it at
+    boot. Without this guard a test that builds a server would write the
+    operator's real registry file. An explicit ``root=`` is untouched, so
+    tests that already isolate themselves keep their own directory.
+    """
+    from oneiric.mcp import adapter_registry as _adapter_registry
+
+    original_init = _adapter_registry.OneiricAdapterRegistry.__init__
+    redirected = tmp_path / "default-adapter-registry"
+
+    def _init(self, root: Path | None = None) -> None:
+        original_init(self, root if root is not None else redirected)
+
+    monkeypatch.setattr(_adapter_registry.OneiricAdapterRegistry, "__init__", _init)
+    return redirected

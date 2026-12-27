@@ -775,12 +775,12 @@ def _register_report_runtime_tool(
         runtime_facts: dict[str, Any],
         caller_component: str,
     ) -> dict[str, Any]:
-        """Publish runtime facts for one adapter.
+        """Publish runtime facts for one adapter, auto-registering it.
 
-        The caller MUST have an existing catalog entry (call
-        oneiric_store_adapter first) — this tool does NOT auto-create
-        catalog entries (would pollute the catalog with unsourced
-        runtime facts).
+        An unknown ``(domain, key, provider)`` id is created as a full
+        record with ``origin="reported"`` and
+        ``reported_by=caller_component``; an existing record keeps its
+        origin and its ``reported_by`` unless that was empty.
 
         Server-side sanitization is applied BEFORE persistence (see
         oneiric.mcp.adapter_registry._sanitize_runtime_facts): secret-
@@ -794,9 +794,12 @@ def _register_report_runtime_tool(
         status=ok|fail reason=<str>``.
 
         Returns the adapter_id + fact_count + payload_sha256 (so the
-        caller can correlate the audit log entry).
+        caller can correlate the audit log entry) plus ``created`` and
+        the registry-wide ``entities_count``. Any persist failure — a
+        corrupt registry file included — returns
+        ``{"success": False, "error": "persist_failed"}`` and never
+        raises.
         """
-        adapter_id = f"{domain}:{key}:{provider}"
         payload_bytes = json.dumps(runtime_facts, sort_keys=True).encode()
         payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()[:12]
         fact_count = len(runtime_facts)
@@ -811,22 +814,24 @@ def _register_report_runtime_tool(
             "payload_sha256": payload_sha256,
         }
         try:
-            await registry.set_runtime_facts_async(
+            (
+                adapter_id,
+                created,
+                entities_count,
+            ) = await registry.record_runtime_facts_async(
                 domain=domain,
                 key=key,
                 provider=provider,
                 runtime_facts=runtime_facts,
+                caller_component=caller_component,
             )
-        except KeyError as exc:
+        except Exception as exc:  # noqa: BLE001 — mcp_tool_handler: any persist failure is returned as persist_failed, never raised
+            # A corrupt registry must not turn a report into a tool error.
+            # Only the exception TYPE is audited — never the payload.
             audit_extra["status"] = "fail"
-            audit_extra["reason"] = str(exc)
+            audit_extra["reason"] = type(exc).__name__
             _runtime_audit_logger.error("runtime-audit", extra=audit_extra)
-            return {"success": False, "error": str(exc)}
-        except (OSError, TypeError, ValueError) as exc:
-            audit_extra["status"] = "fail"
-            audit_extra["reason"] = str(exc)
-            _runtime_audit_logger.error("runtime-audit", extra=audit_extra)
-            return {"success": False, "error": str(exc)}
+            return {"success": False, "error": "persist_failed"}
         audit_extra["status"] = "ok"
         _runtime_audit_logger.info("runtime-audit", extra=audit_extra)
         return {
@@ -834,6 +839,8 @@ def _register_report_runtime_tool(
             "adapter_id": adapter_id,
             "fact_count": fact_count,
             "payload_sha256": payload_sha256,
+            "created": created,
+            "entities_count": entities_count,
         }
 
 
@@ -1098,6 +1105,7 @@ def build_mcp_server(
     processor: _ProcessorLike | None = None,
     health_feeds: dict[str, HealthFeedState] | None = None,
     adapter_registry: OneiricAdapterRegistry | None = None,
+    seed_builtin_catalog: bool = True,
 ) -> FastMCP:
     """Construct the FastMCP server with the substrate + scheduler + adapter_registry tool surface.
 
@@ -1124,6 +1132,10 @@ def build_mcp_server(
         adapter_registry: OneiricAdapterRegistry instance for the
             adapter_registry tool group. Created lazily here if not
             supplied (defaults to ``~/.oneiric/adapter_registry.json``).
+        seed_builtin_catalog: seed the resolved registry with the
+            builtin adapter catalog at boot (idempotent upsert). Pass
+            ``False`` for isolated tests that assert on exact registry
+            contents. Seeding is best-effort: it never fails boot.
     """
     # Fail fast, separately and loudly, on the two ways a server could
     # come up without authentication. Launchd KeepAlive would restart-loop
@@ -1160,6 +1172,27 @@ def build_mcp_server(
     resolved_feeds = _resolve_feeds(health_feeds)
     resolved_processor = _resolve_processor(processor)
     resolved_adapter_registry = _resolve_adapter_registry(adapter_registry)
+    if seed_builtin_catalog:
+        # Best-effort, synchronous, and inside one guard: a corrupt or
+        # unwritable registry must never keep the server from starting.
+        from oneiric.mcp.catalog_sync import sync_builtin_catalog
+
+        try:
+            created, updated = sync_builtin_catalog(resolved_adapter_registry)
+        except Exception as exc:  # noqa: BLE001 — mcp_tool_handler: seeding must never fail server startup
+            _oneiric_get_logger("oneiric.mcp.server").warning(
+                "builtin-catalog-seed-failed",
+                extra={"component": "oneiric.mcp", "error": str(exc)},
+            )
+        else:
+            _oneiric_get_logger("oneiric.mcp.server").info(
+                "builtin-catalog-seeded",
+                extra={
+                    "component": "oneiric.mcp",
+                    "created": created,
+                    "updated": updated,
+                },
+            )
 
     # Phase 1.5 wiring: install the lifespan-owned skills_signer feed
     # BEFORE registering the agents tools. The agents_tools factory's

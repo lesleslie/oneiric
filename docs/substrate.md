@@ -224,6 +224,81 @@ Oneiric directly** for substrate access. They call the MCP tools:
 This rule survived the 2026-09 storage decomposition — direct Python
 imports across Bodai components are forbidden.
 
+### 4.1 Adapter registry: builtin seeding, provenance, auto-register
+
+The registry behind those tools (`oneiric/mcp/adapter_registry.py`,
+persisted at `~/.oneiric/adapter_registry.json`) is populated three ways,
+and every record carries the provenance of how it got there:
+
+| `origin` | Written by | Meaning |
+|---|---|---|
+| `builtin` | `oneiric/mcp/catalog_sync.py` at server boot | an adapter Oneiric ships |
+| `stored` | `oneiric_store_adapter` | a consumer- or operator-declared record |
+| `reported` | `oneiric_report_runtime` | a runtime report that auto-registered the id |
+| `unknown` | records written before provenance existed | normalized to `builtin` on the next seed when the id is a builtin one |
+
+**Builtin seeding.** `build_mcp_server(..., seed_builtin_catalog=True)`
+(the default) calls `sync_builtin_catalog(registry)` synchronously at
+boot. It projects `builtin_adapter_metadata()` into declared entries —
+`domain="adapter"`, `key=category`, `provider=provider`, dotted
+`factory_path` (`module: Class` and `module:Class` both normalize to
+`module.Class`), and JSON-primitive `metadata` carrying
+`description`, `owner`, `requires_secrets`, `category` and a dotted
+`settings_model` (no callables, no class objects) — then upserts them
+under one lock. Seeding is idempotent (a second pass over an unchanged
+catalog returns `(0, 0)` and writes nothing), never deletes, and
+preserves user state (`config`, `env`, `version_history`,
+`runtime_facts`, `runtime_reported_at`, `reported_by`, `health_status`,
+`last_health_check`, `created_at`) while updating only the declared
+fields and merging `metadata` as `{**existing, **declared}`. It is
+best-effort: an underivable factory path is skipped with a warning, and
+a seeding failure logs a warning instead of failing boot. Pass
+`seed_builtin_catalog=False` for tests that assert exact registry
+contents.
+
+**Two namespaces.** Builtin catalog ids are
+`adapter/<category>/<provider>` in report-argument (slash) form, stored as
+`adapter:<category>:<provider>`. Component runtime reports use a
+different namespace and never collide with them: Mahavishnu
+`engine/<adapter>/<adapter>`, Akosha `agent/<agent>/akosha`, and
+Session-Buddy / Crackerjack `component/<component>/<component>`.
+
+**Auto-register on report.** `oneiric_report_runtime` does not require a
+pre-existing catalog entry. `record_runtime_facts_async` creates a full
+record for an unknown id with `origin="reported"`,
+`reported_by=<caller_component>` and a server-stamped
+`runtime_reported_at`, sanitizes `runtime_facts` before persistence, and
+returns `(adapter_id, created, entities_count)` from one locked critical
+section — `entities_count` counts records whose `runtime_facts` dict is
+non-empty. An existing record keeps its `origin`, and its `reported_by`
+is only written while empty. `oneiric_store_adapter` marks new records
+`origin="stored"`, has no `runtime_facts` parameter, and an update
+preserves `origin`, `runtime_facts`, `runtime_reported_at` and
+`reported_by`. The strict `set_runtime_facts_async` (which raises
+`KeyError` for an unknown id) remains for callers that depend on it.
+
+**Corrupt registry.** A file that is not valid JSON, or whose top-level
+document is not an object, raises
+`AdapterRegistryCorruptError(ValueError)` from `_load` instead of being
+read as empty. Construction still succeeds — the server boots — and the
+corrupt state is recorded, but **no writer overwrites the file**: seeding
+logs a warning and returns `(0, 0)`, and a report returns
+`{"success": false, "error": "persist_failed"}`. One malformed *entry*
+among valid entries is not corruption; it is skipped with a warning.
+
+**Single writer.** The registry assumes one writer process per file. The
+load-modify-save methods (`sync_declared`, `record_runtime_facts_async`)
+re-read the document inside the same `threading.Lock` they save under, so
+concurrent reports within one process never lose an entry — but a second
+process writing the same file is not coordinated.
+
+**Catalog, not resolution.** Seeding records what Oneiric ships; it does
+not change resolution. `Resolver` / `AdapterBridge` still select
+candidates from their own registrations, and
+`oneiric_list_adapters(category=...)` finds seeded builtins through
+`metadata["category"]` (falling back to `key` for an `adapter`-domain
+record written before that key existed).
+
 ## 5. Migration from the old cross-component storage API
 
 The pre-2026-09 cross-component storage surface (the retired external

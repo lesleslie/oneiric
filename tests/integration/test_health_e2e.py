@@ -81,6 +81,7 @@ def _build_mcp(*, feeds: dict[str, HealthFeedState]) -> FastMCP:
         providers=providers,
         processor=_StubProcessor(),
         health_feeds=feeds,
+        seed_builtin_catalog=False,
     )
 
 

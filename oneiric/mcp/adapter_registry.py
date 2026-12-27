@@ -34,6 +34,7 @@ import operator
 import os
 import re
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +43,17 @@ from typing import Any
 from oneiric.core.atomic import atomic_write_text
 
 logger = logging.getLogger(__name__)
+
+
+class AdapterRegistryCorruptError(ValueError):
+    """The on-disk registry document could not be parsed.
+
+    Raised by :meth:`OneiricAdapterRegistry._load` for invalid JSON or a
+    non-dict **top-level** document. A single malformed *entry* is not
+    corrupt — those are still skipped with a warning. No writer may
+    overwrite a corrupt document: the load-modify-save methods re-raise
+    this instead of writing.
+    """
 
 
 _REDACTED = "<redacted>"
@@ -121,6 +133,33 @@ def _import_factory(factory_path: str) -> tuple[Any, Any]:
     return module, getattr(module, class_name)
 
 
+def _declared_identity(entry: Any) -> tuple[str, str, str] | None:
+    """Return ``(domain, key, provider)`` for a declared entry, else ``None``.
+
+    A declared entry without a complete identity is skipped with a
+    warning rather than failing the whole sync — seeding must never fail
+    boot.
+    """
+    if isinstance(entry, dict):
+        domain = entry.get("domain")
+        key = entry.get("key")
+        provider = entry.get("provider")
+        if (
+            isinstance(domain, str)
+            and domain
+            and isinstance(key, str)
+            and key
+            and isinstance(provider, str)
+            and provider
+        ):
+            return domain, key, provider
+    logger.warning(
+        "adapter_registry: skipping declared entry without (domain, key, provider): %r",
+        entry,
+    )
+    return None
+
+
 @dataclass
 class AdapterRecord:
     """Persistent adapter record."""
@@ -139,6 +178,11 @@ class AdapterRecord:
     health_status: str = "unknown"
     last_health_check: str | None = None
     runtime_facts: dict[str, Any] = field(default_factory=dict)
+    # Provenance (Plan #16 Task 6). "builtin" | "stored" | "reported";
+    # "unknown" for a record written before the field existed.
+    origin: str = "unknown"
+    runtime_reported_at: str | None = None
+    reported_by: str | None = None
     created_at: str = field(default_factory=_now_iso)
     updated_at: str = field(default_factory=_now_iso)
 
@@ -203,6 +247,9 @@ class AdapterRecord:
             "health_status": self.health_status,
             "last_health_check": self.last_health_check,
             "runtime_facts": self.runtime_facts,
+            "origin": self.origin,
+            "runtime_reported_at": self.runtime_reported_at,
+            "reported_by": self.reported_by,
         }
 
 
@@ -228,22 +275,61 @@ class OneiricAdapterRegistry:
         except OSError:
             logger.debug("adapter_registry: chmod 0o700 failed on %s", self._root)
         self._lock = threading.Lock()
-        self._adapters: dict[str, AdapterRecord] = self._load()
+        self._corrupt_error: AdapterRegistryCorruptError | None = None
+        try:
+            self._adapters: dict[str, AdapterRecord] = self._load()
+        except AdapterRegistryCorruptError as exc:
+            # Boot must not fail on a corrupt file, and nothing may
+            # overwrite it: record the state, start empty, and let every
+            # writer refuse until the document parses again.
+            logger.error(
+                "adapter_registry: %s is corrupt (%s); starting empty and "
+                "refusing to write",
+                self._path,
+                exc,
+            )
+            self._corrupt_error = exc
+            self._adapters = {}
 
     # ----- persistence -----
 
     def _load(self) -> dict[str, AdapterRecord]:
+        """Read the on-disk document into records.
+
+        Raises:
+            AdapterRegistryCorruptError: invalid JSON or a non-dict
+                top-level document. Individual malformed entries are
+                skipped with a warning instead.
+        """
         if not self._path.exists():
             return {}
         try:
             raw = json.loads(self._path.read_text())
-        except OSError, json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise AdapterRegistryCorruptError(
+                f"adapter_registry: {self._path} is not valid JSON: {exc}"
+            ) from exc
+        except OSError as exc:
+            # Unreadable is not "corrupt": keep the pre-existing
+            # treat-as-empty behavior rather than refusing every write.
+            logger.warning(
+                "adapter_registry: could not read %s (%s); treating as empty",
+                self._path,
+                exc,
+            )
             return {}
         if not isinstance(raw, dict):
-            return {}
+            raise AdapterRegistryCorruptError(
+                f"adapter_registry: {self._path} top-level document is "
+                f"{type(raw).__name__}, expected a JSON object"
+            )
         out: dict[str, AdapterRecord] = {}
         for adapter_id, entry in raw.items():
             if not isinstance(entry, dict):
+                logger.warning(
+                    "adapter_registry: skipping malformed entry %s (not an object)",
+                    adapter_id,
+                )
                 continue
             try:
                 out[adapter_id] = AdapterRecord(
@@ -261,6 +347,9 @@ class OneiricAdapterRegistry:
                     health_status=entry.get("health_status", "unknown"),
                     last_health_check=entry.get("last_health_check"),
                     runtime_facts=entry.get("runtime_facts", {}),
+                    origin=entry.get("origin") or "unknown",
+                    runtime_reported_at=entry.get("runtime_reported_at"),
+                    reported_by=entry.get("reported_by"),
                     created_at=entry.get("created_at", _now_iso()),
                     updated_at=entry.get("updated_at", _now_iso()),
                 )
@@ -270,7 +359,20 @@ class OneiricAdapterRegistry:
                 )
         return out
 
+    def _reload_locked(self) -> None:
+        """Re-read the document from disk; propagate a corrupt one.
+
+        The caller must hold ``self._lock``. A document that no longer
+        parses raises before anything is written, so a corrupt file is
+        never clobbered; a document repaired since construction clears
+        the stored error.
+        """
+        self._adapters = self._load()
+        self._corrupt_error = None
+
     def _save(self) -> None:
+        if self._corrupt_error is not None:
+            raise self._corrupt_error
         serialized = {
             aid: {
                 "domain": rec.domain,
@@ -287,6 +389,9 @@ class OneiricAdapterRegistry:
                 "health_status": rec.health_status,
                 "last_health_check": rec.last_health_check,
                 "runtime_facts": rec.runtime_facts,
+                "origin": rec.origin,
+                "runtime_reported_at": rec.runtime_reported_at,
+                "reported_by": rec.reported_by,
                 "created_at": rec.created_at,
                 "updated_at": rec.updated_at,
             }
@@ -347,6 +452,7 @@ class OneiricAdapterRegistry:
                         dependencies=dependencies.copy(),
                         capabilities=capabilities.copy(),
                         metadata=metadata.copy() if metadata else {},
+                        origin="stored",
                     )
                 self._save()
                 return adapter_id
@@ -403,6 +509,11 @@ class OneiricAdapterRegistry:
                         continue
                     if category:
                         rec_category = (payload.get("metadata") or {}).get("category")
+                        if rec_category is None and payload["domain"] == "adapter":
+                            # Seeded builtins carry metadata["category"];
+                            # a record written before that key existed
+                            # falls back to its key.
+                            rec_category = payload["key"]
                         if rec_category != category:
                             continue
                     results.append(payload)
@@ -587,5 +698,189 @@ class OneiricAdapterRegistry:
 
         return await asyncio.to_thread(_do)
 
+    # ----- declared-catalog sync + reported runtime facts -----
 
-__all__ = ["AdapterRecord", "OneiricAdapterRegistry", "_sanitize_runtime_facts"]
+    def sync_declared(self, entries: Sequence[dict[str, Any]]) -> tuple[int, int]:
+        """Upsert declared catalog entries; return ``(created, updated)``.
+
+        Synchronous by design: the whole load-modify-save cycle runs in
+        one ``self._lock`` critical section, so a concurrent report
+        (which takes the same lock) can never interleave and lose an
+        entry. Async callers go through :meth:`sync_declared_async`.
+
+        Only the declared fields (``version``, ``factory_path``,
+        ``capabilities``, ``dependencies``, merged ``metadata``) and an
+        ``origin`` normalization count as changes. ``config``, ``env``,
+        ``version_history``, ``runtime_facts``, ``runtime_reported_at``,
+        ``reported_by``, ``health_status``, ``last_health_check`` and
+        ``created_at`` are preserved, and nothing is ever deleted. New
+        entries get ``origin="builtin"``; an existing ``origin`` of
+        ``""``/``"unknown"`` normalizes to ``"builtin"`` while a
+        non-empty one (``"stored"``, ``"reported"``) is preserved.
+
+        Raises:
+            AdapterRegistryCorruptError: the on-disk document does not
+                parse. Nothing is written.
+        """
+        created = 0
+        updated = 0
+        with self._lock:
+            self._reload_locked()
+            for entry in entries:
+                identity = _declared_identity(entry)
+                if identity is None:
+                    continue
+                domain, key, provider = identity
+                adapter_id = f"{domain}:{key}:{provider}"
+                declared_version = entry.get("version") or "unknown"
+                declared_factory = entry.get("factory_path") or ""
+                declared_capabilities = list(entry.get("capabilities") or [])
+                declared_dependencies = list(entry.get("dependencies") or [])
+                declared_metadata = dict(entry.get("metadata") or {})
+
+                existing = self._adapters.get(adapter_id)
+                if existing is None:
+                    self._adapters[adapter_id] = AdapterRecord(
+                        domain=domain,
+                        key=key,
+                        provider=provider,
+                        version=declared_version,
+                        factory_path=declared_factory,
+                        capabilities=declared_capabilities,
+                        dependencies=declared_dependencies,
+                        metadata=declared_metadata,
+                        origin="builtin",
+                    )
+                    created += 1
+                    continue
+
+                changed = False
+                if existing.version != declared_version:
+                    existing.version = declared_version
+                    changed = True
+                if existing.factory_path != declared_factory:
+                    existing.factory_path = declared_factory
+                    changed = True
+                if existing.capabilities != declared_capabilities:
+                    existing.capabilities = declared_capabilities
+                    changed = True
+                if existing.dependencies != declared_dependencies:
+                    existing.dependencies = declared_dependencies
+                    changed = True
+                existing_metadata = (
+                    existing.metadata if isinstance(existing.metadata, dict) else {}
+                )
+                merged_metadata = {**existing_metadata, **declared_metadata}
+                if merged_metadata != existing.metadata:
+                    existing.metadata = merged_metadata
+                    changed = True
+                if existing.origin in ("", "unknown"):
+                    existing.origin = "builtin"
+                    changed = True
+                if changed:
+                    existing.updated_at = _now_iso()
+                    updated += 1
+            if created or updated:
+                self._save()
+        return created, updated
+
+    async def sync_declared_async(
+        self, entries: Sequence[dict[str, Any]]
+    ) -> tuple[int, int]:
+        """Await :meth:`sync_declared` on a worker thread (one hop)."""
+        import asyncio
+
+        return await asyncio.to_thread(self.sync_declared, entries)
+
+    def _record_runtime_locked(
+        self,
+        *,
+        domain: str,
+        key: str,
+        provider: str,
+        runtime_facts: dict[str, Any],
+        caller_component: str,
+    ) -> tuple[str, bool, int]:
+        """Auto-register + persist facts; return ``(id, created, count)``.
+
+        ``runtime_facts`` must already be sanitized by the caller.
+        """
+        with self._lock:
+            self._reload_locked()
+            adapter_id = f"{domain}:{key}:{provider}"
+            record = self._adapters.get(adapter_id)
+            created = record is None
+            if record is None:
+                record = AdapterRecord(
+                    domain=domain,
+                    key=key,
+                    provider=provider,
+                    version="unknown",
+                    factory_path="",
+                    origin="reported",
+                    reported_by=caller_component,
+                )
+                self._adapters[adapter_id] = record
+            elif not record.reported_by:
+                record.reported_by = caller_component
+            record.runtime_facts = runtime_facts
+            record.runtime_reported_at = _now_iso()
+            record.updated_at = _now_iso()
+            entities_count = sum(
+                1 for rec in self._adapters.values() if rec.runtime_facts
+            )
+            self._save()
+            return adapter_id, created, entities_count
+
+    async def record_runtime_facts_async(
+        self,
+        *,
+        domain: str,
+        key: str,
+        provider: str,
+        runtime_facts: dict[str, Any],
+        caller_component: str,
+    ) -> tuple[str, bool, int]:
+        """Auto-register (when unknown) and persist sanitized runtime facts.
+
+        Returns ``(adapter_id, created, entities_count)`` from one locked
+        critical section; ``entities_count`` is the number of records
+        whose ``runtime_facts`` dict is non-empty, computed in that same
+        section. An unknown id is created as a full record (every legacy
+        key at its default) with ``origin="reported"`` and
+        ``reported_by=caller_component``; an existing record keeps its
+        ``origin`` and its ``reported_by`` unless that was empty.
+
+        Raises:
+            AdapterRegistryCorruptError: the on-disk document does not
+                parse. Nothing is written.
+        """
+        import asyncio
+
+        sanitized = _sanitize_runtime_facts(runtime_facts)
+        return await asyncio.to_thread(
+            self._record_runtime_locked,
+            domain=domain,
+            key=key,
+            provider=provider,
+            runtime_facts=sanitized,
+            caller_component=caller_component,
+        )
+
+    async def count_with_runtime_facts_async(self) -> int:
+        """Count records whose ``runtime_facts`` dict is non-empty."""
+        import asyncio
+
+        def _do() -> int:
+            with self._lock:
+                return sum(1 for rec in self._adapters.values() if rec.runtime_facts)
+
+        return await asyncio.to_thread(_do)
+
+
+__all__ = [
+    "AdapterRecord",
+    "AdapterRegistryCorruptError",
+    "OneiricAdapterRegistry",
+    "_sanitize_runtime_facts",
+]
