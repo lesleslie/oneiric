@@ -53,3 +53,25 @@ adapters:
   selections:
     queue: "redis-streams"
     vector: "pgvector"
+
+# Auth for the FastMCP server (runtime-registry spec §5.2 — cross-repo:
+# mahavishnu docs/specs/2026-12-20-oneiric-runtime-registry-and-feeds-design.md).
+#
+# The block binds to the typed `OneiricSettings.auth` field
+# (`OneiricMCPAuthConfig`, a Pydantic model), so this project layer is the
+# baseline and the XDG layers override it per key (deep merge). `ONEIRIC_AUTH_*`
+# env vars are applied separately by `OneiricMCPAuthConfig.from_env()` at the
+# CLI call site — the env source never binds this block.
+#
+# A fresh checkout therefore starts with auth enabled and an empty or absent
+# token registry: every token call is rejected until tokens are minted, and
+# anonymous reads still work.
+auth:
+  enabled: true
+  service_name: oneiric
+  default_provider: local_token
+  trusted_issuers: [oneiric-local]
+  providers:
+    local_token:
+      type: local_token
+      tokens_file: ~/.oneiric/auth/tokens.json

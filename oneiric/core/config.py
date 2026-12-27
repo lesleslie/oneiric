@@ -67,7 +67,7 @@ def _default_otel_storage_settings() -> OTelStorageSettings:
 def _default_auth_config() -> OneiricMCPAuthConfig:
     """Lazy factory for ``OneiricSettings.auth``.
 
-    Defers the import of ``OneiricMCPAuthConfig`` (a stdlib ``@dataclass``
+    Defers the import of ``OneiricMCPAuthConfig`` (a Pydantic model
     defined in ``oneiric.mcp.config``) until the field is first accessed.
     The eager import path would create a cycle:
 
@@ -375,13 +375,15 @@ class OneiricMCPConfig(BaseSettings):
 class OneiricSettings(BaseSettings):
     # 2026-10-11: migrate from ``BaseModel`` to ``BaseSettings`` (pydantic-
     # settings 2.15+). Activates env-var loading for every nested field via
-    # ``env_prefix`` + ``env_nested_delimiter``. The ``arbitrary_types_allowed``
-    # flag is required because ``auth: OneiricMCPAuthConfig`` is a stdlib
-    # ``@dataclass`` (not a Pydantic model); without it, ``model_validate``
-    # raises ``TypeError`` on the auth field. Env-var merging for the
-    # ``auth`` field is suppressed via the custom ``_AuthExcludingEnvSource`` /
-    # ``_AuthExcludingYamlSource`` wrappers in ``oneiric.core._sources``;
-    # the CLI's existing ``OneiricMCPAuthConfig.from_env()`` call site
+    # ``env_prefix`` + ``env_nested_delimiter``. ``arbitrary_types_allowed``
+    # is no longer required by ``auth: OneiricMCPAuthConfig`` — a Pydantic
+    # model since Plan 16 Task 3 — and is retained for the per-project
+    # subclasses in ``build_settings`` and any downstream subclass that
+    # declares a non-Pydantic field. The YAML layers bind ``auth:``; env
+    # merging for the field stays suppressed via the custom
+    # ``_AuthExcludingEnvSource`` / ``_AuthExcludingDotEnvSource`` wrappers
+    # in ``oneiric.core._sources``, so the CLI's
+    # ``OneiricMCPAuthConfig.from_env()`` call site
     # (oneiric/cli/mcp.py:_load_auth_from_settings) remains the sole
     # channel for ``ONEIRIC_AUTH_*`` env vars. REQ-PYDANTIC-MIGRATION-001.
     model_config = SettingsConfigDict(
@@ -434,10 +436,12 @@ class OneiricSettings(BaseSettings):
     # ``extra="allow"`` and stored in ``__pydantic_extra__``. The CLI's
     # previous reader (oneiric/cli/mcp.py:_load_auth_from_settings) called
     # ``load_yaml_auth_section()`` to fetch this same dict; the migration
-    # makes ``settings.auth`` (this field) the canonical source. Env-var
-    # overlay (``ONEIRIC_AUTH_*``) is still applied via
-    # ``OneiricMCPAuthConfig.from_env()`` at the CLI call site, preserving
-    # the existing REQ-006 contract. REQ-CLI-XDG-002 in
+    # makes ``settings.auth`` (this field) the canonical source. Plan 16
+    # Task 3: ``OneiricMCPAuthConfig`` is a Pydantic model and the YAML
+    # sources no longer strip ``auth:``, so the block binds from the
+    # project and XDG layers. Env-var overlay (``ONEIRIC_AUTH_*``) is still
+    # applied via ``OneiricMCPAuthConfig.from_env()`` at the CLI call site,
+    # preserving the existing REQ-006 contract. REQ-CLI-XDG-002 in
     # docs/plans/2026-10-05-oneiric-cli-loader-xdg-migration.md.
     auth: OneiricMCPAuthConfig = Field(
         default_factory=_default_auth_config,
@@ -493,8 +497,9 @@ class OneiricSettings(BaseSettings):
         11. ``file_secret_settings``
 
         The ``_AuthExcludingEnvSource`` wrapper drops the ``auth:`` key
-        so the stdlib ``OneiricMCPAuthConfig`` dataclass never sees
-        env-source merge (pydantic-settings cannot decorate dataclasses).
+        so ``OneiricMCPAuthConfig`` never sees env-source merge: the YAML
+        layers bind it, and ``ONEIRIC_AUTH_*`` stays with ``from_env()``
+        at the CLI call site.
         """
         project_root_path: Path = getattr(
             settings_cls,

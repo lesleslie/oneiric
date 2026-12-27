@@ -48,6 +48,42 @@ def test_load_settings_applies_env_and_explicit_override(tmp_path, monkeypatch) 
     assert settings.remote.cache_dir == str(tmp_path / "env-cache")
 
 
+def test_explicit_path_overlay_binds_auth(tmp_path, monkeypatch) -> None:
+    """The explicit ``path=`` overlay binds ``auth:`` through the Pydantic model.
+
+    ``OneiricMCPAuthConfig`` is a ``BaseModel`` (Plan 16 Task 3), so the
+    post-construction ``model_validate`` overlay validates the block the
+    same way the YAML layers do.
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for key in (
+        "ONEIRIC_CONFIG",
+        "ONEIRIC_AUTH",
+        "ONEIRIC_AUTH_ENABLED",
+        "ONEIRIC_AUTH_DEFAULT_PROVIDER",
+        "ONEIRIC_AUTH_TRUSTED_ISSUERS",
+        "ONEIRIC_AUTH__ENABLED",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    explicit = tmp_path / "settings.yaml"
+    explicit.write_text(
+        "auth:\n"
+        "  enabled: true\n"
+        "  default_provider: local_token\n"
+        "  providers:\n"
+        "    local_token:\n"
+        "      type: local_token\n"
+    )
+
+    settings = load_settings(explicit, project_root=tmp_path)
+
+    assert settings.auth.enabled is True
+    assert settings.auth.default_provider == "local_token"
+    assert settings.auth.providers == {"local_token": {"type": "local_token"}}
+
+
 def test_apply_runtime_profile_default_and_unknown() -> None:
     base = OneiricSettings()
 
@@ -120,7 +156,10 @@ class TestSecretsHookGetBranches:
     async def test_raises_when_provider_lacks_get_secret(self) -> None:
         hook = self._make_hook()
         bad_provider = object()  # has no get_secret attribute
-        with patch.object(
-            hook, "_ensure_provider", new=AsyncMock(return_value=bad_provider)
-        ), pytest.raises(LifecycleError, match="get_secret"):
+        with (
+            patch.object(
+                hook, "_ensure_provider", new=AsyncMock(return_value=bad_provider)
+            ),
+            pytest.raises(LifecycleError, match="get_secret"),
+        ):
             await hook.get("some-key")

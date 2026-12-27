@@ -10,6 +10,7 @@ template so we don't duplicate the same shapes here.
 from __future__ import annotations
 
 import socket
+from pathlib import Path
 
 import pytest
 import typer
@@ -47,7 +48,9 @@ def test_build_provider_factories_returns_empty_dict() -> None:
     assert _build_provider_factories() == {}
 
 
-def test_load_auth_from_settings_returns_disabled_when_no_layers() -> None:
+def test_load_auth_from_settings_returns_disabled_when_no_layers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """No XDG layer populated -> defaults (auth disabled, no providers).
 
     REQ-CLI-XDG-001: ``_load_auth_from_settings`` now reads via
@@ -56,7 +59,31 @@ def test_load_auth_from_settings_returns_disabled_when_no_layers() -> None:
     project-layer settings file providing an ``auth:`` block, the
     result is the same trusted-network default the legacy reader
     produced when its file was missing (REQ-006).
+
+    The committed project layer ships an ``auth:`` block (Plan 16
+    Task 3) and the YAML layers now bind it, so the loader is anchored
+    at an empty project root with an empty XDG directory to pin the
+    no-layers default.
     """
+    from oneiric.core.config import load_settings as real_load_settings
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for key in (
+        "ONEIRIC_CONFIG",
+        "ONEIRIC_AUTH",
+        "ONEIRIC_AUTH_ENABLED",
+        "ONEIRIC_AUTH_DEFAULT_PROVIDER",
+        "ONEIRIC_AUTH_TRUSTED_ISSUERS",
+        "ONEIRIC_AUTH__ENABLED",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(
+        "oneiric.core.config.load_settings",
+        lambda **_kwargs: real_load_settings(
+            project_name="oneiric", project_root=tmp_path
+        ),
+    )
+
     config = _load_auth_from_settings()
     assert config.enabled is False
     assert config.default_provider is None

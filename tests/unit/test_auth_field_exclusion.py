@@ -1,20 +1,41 @@
-"""Pin ``auth`` field exclusion from the env-source chain (Phase 4.7a).
+"""Pin ``auth`` exclusion from the env-source chain (Phase 4.7a, Plan 16 Task 3).
 
-``OneiricMCPAuthConfig`` is a stdlib ``@dataclass``; pydantic-settings
-cannot decorate it for env-var / YAML merge. The custom
-``_AuthExcludingEnvSource`` / ``_AuthExcludingYamlSource`` strip the
-``auth:`` key from every source's payload, and the CLI applies the
-``ONEIRIC_AUTH_*`` overlay via ``OneiricMCPAuthConfig.from_env()`` at
-the call site. ``settings.auth`` must therefore be a *pure* field
-default — env vars must not leak in.
+``OneiricMCPAuthConfig`` is a Pydantic ``BaseModel``, so pydantic-settings
+binds the ``auth:`` block from the YAML layers. The custom
+``_AuthExcludingEnvSource`` / ``_AuthExcludingDotEnvSource`` still strip
+``auth:`` (and ``profile:``) from the env/dotenv payloads, and the CLI applies
+the ``ONEIRIC_AUTH_*`` overlay via ``OneiricMCPAuthConfig.from_env()`` at the
+call site. ``settings.auth`` must therefore never see an env var — only the
+YAML layers and the field default.
 """
 
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
-from oneiric.core.config import OneiricSettings
+import pytest
+from pydantic import BaseModel
+
+from oneiric.core.config import OneiricSettings, load_settings
 from oneiric.mcp.config import OneiricMCPAuthConfig
+
+
+@pytest.fixture(autouse=True)
+def _isolated_layers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every YAML layer out of these env-source tests.
+
+    The committed project layer and the operator's XDG layer both bind
+    ``auth:`` now, so a bare ``OneiricSettings()`` is no longer a
+    pure-defaults constructor.
+    """
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("ONEIRIC_CONFIG", raising=False)
+    monkeypatch.setattr(
+        OneiricSettings,
+        "oneiric_project_root",
+        tmp_path / "empty-project",
+        raising=False,
+    )
 
 
 def _clear_oneiric_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -38,27 +59,29 @@ class TestAuthFieldExclusion:
         """``ONEIRIC_AUTH=`` (top-level, no ``__`` delimiter) is the
         path the ``_AuthExcludingEnvSource`` blocks. pydantic-settings
         would otherwise try to JSON-decode the env var as a dict and
-        coerce it into the dataclass. Pin the top-level exclusion
-        so the stdlib dataclass stays at field defaults.
+        coerce it into the model. Pin the top-level exclusion so the
+        auth model stays at field defaults.
         """
         _clear_oneiric_env(monkeypatch)
         monkeypatch.setenv("ONEIRIC_AUTH", '{"enabled": true}')
         settings = OneiricSettings()
-        assert settings.auth.enabled is False  # dataclass default
+        assert settings.auth.enabled is False  # model default
 
-    def test_auth_field_is_typed_dataclass(self) -> None:
-        """The field is the stdlib dataclass, NOT a Pydantic model. This
-        is why the custom exclusion is required in the first place.
+    def test_auth_field_is_typed_pydantic_model(self) -> None:
+        """The field is a Pydantic ``BaseModel`` — that is what lets the
+        YAML layers bind ``auth:`` (Plan 16 Task 3).
         """
         settings = OneiricSettings()
         assert isinstance(settings.auth, OneiricMCPAuthConfig)
+        assert isinstance(settings.auth, BaseModel)
+        assert settings.auth.service_name == "oneiric"
 
     def test_from_env_overlay_is_the_sole_channel(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``ONEIRIC_AUTH_ENABLED`` (single-segment) is read by
         ``from_env()`` directly, not by pydantic-settings' env source.
-        Pin both directions: env → dataclass via from_env(), and
+        Pin both directions: env → model via from_env(), and
         settings.auth.enabled stays at default until the CLI overlays.
         """
         _clear_oneiric_env(monkeypatch)
@@ -70,16 +93,14 @@ class TestAuthFieldExclusion:
         overlay = OneiricMCPAuthConfig.from_env(raw={})
         assert overlay.enabled is True
 
-    def test_yaml_auth_block_is_dropped_by_exclusion(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    def test_yaml_auth_block_binds_to_the_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A project-layer ``auth:`` block MUST be dropped by
-        ``_AuthExcludingYamlSource.strip_auth``. The CLI reads
-        ``settings.auth`` (the typed field) and the YAML source
-        must not double-merge it. If the exclusion regressed, the
-        stdlib dataclass would receive a coerced dict and
-        downstream ``from_env(raw=vars(settings.auth))`` would
-        double-apply values.
+        """A project-layer ``auth:`` block binds through the typed field.
+
+        The YAML sources no longer strip ``auth:``; the CLI reads
+        ``settings.auth`` and re-applies only the env overlay through
+        ``from_env(settings.auth.model_dump())``.
         """
         _clear_oneiric_env(monkeypatch)
         settings_dir = tmp_path / "settings"
@@ -87,14 +108,14 @@ class TestAuthFieldExclusion:
         (settings_dir / "oneiric.yaml").write_text(
             "auth:\n  enabled: true\n  default_provider: oauth\n"
         )
-        from oneiric.core.config import load_settings
 
         settings = load_settings(project_root=tmp_path, project_name="oneiric")
-        # The dataclass stays at defaults — the YAML block was stripped.
-        assert settings.auth.enabled is False
-        assert settings.auth.default_provider is None
-        # But the auth field IS still typed and present.
+
+        assert settings.auth.enabled is True
+        assert settings.auth.default_provider == "oauth"
         assert isinstance(settings.auth, OneiricMCPAuthConfig)
+        # model_dump() is what the CLI hands to from_env(); it round-trips.
+        assert OneiricMCPAuthConfig.from_env(settings.auth.model_dump()).enabled is True
 
     def test_nested_delimiter_env_does_not_leak_into_auth(
         self, monkeypatch: pytest.MonkeyPatch
@@ -105,7 +126,7 @@ class TestAuthFieldExclusion:
         ``auth`` field for subkeys (``auth.enabled``) even when
         ``get_field_value`` returns None for the top-level. The
         ``_AuthExcludingEnvSource.__call__`` post-process strips the
-        ``auth:`` key so the dataclass stays at defaults. Pins the
+        ``auth:`` key so the model stays at defaults. Pins the
         plan §Phase 1 task 1.10 contract.
         """
         _clear_oneiric_env(monkeypatch)

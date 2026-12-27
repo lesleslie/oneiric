@@ -21,6 +21,7 @@ from oneiric.core.config import (
     runtime_observability_path,
     workflow_checkpoint_path,
 )
+from oneiric.mcp.config import OneiricMCPAuthConfig
 
 # ---------------------------------------------------------------------------
 # OneiricSettings defaults
@@ -45,6 +46,40 @@ class TestOneiricSettingsDefaults:
             "actions",
         ):
             assert hasattr(s, domain)
+
+
+# ---------------------------------------------------------------------------
+# OneiricMCPAuthConfig (Pydantic model — Plan 16 Task 3)
+# ---------------------------------------------------------------------------
+
+
+class TestOneiricMCPAuthConfigModel:
+    def test_defaults(self) -> None:
+        cfg = OneiricMCPAuthConfig()
+        assert cfg.enabled is False
+        assert cfg.service_name == "oneiric"
+        assert cfg.default_provider is None
+        assert cfg.trusted_issuers == []
+        assert cfg.providers == {}
+
+    def test_extra_keys_are_ignored(self) -> None:
+        cfg = OneiricMCPAuthConfig.model_validate(
+            {"enabled": True, "provider_configs": {"jwt": {"secret": "x"}}}
+        )
+        assert cfg.enabled is True
+        assert cfg.providers == {}
+
+    def test_settings_auth_field_accepts_a_mapping(self) -> None:
+        s = OneiricSettings(
+            auth={"enabled": True, "service_name": "custom", "providers": {}}
+        )
+        assert isinstance(s.auth, OneiricMCPAuthConfig)
+        assert s.auth.enabled is True
+        assert s.auth.service_name == "custom"
+
+    def test_wrong_type_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            OneiricMCPAuthConfig.model_validate({"trusted_issuers": 5})
 
 
 # ---------------------------------------------------------------------------
@@ -215,13 +250,9 @@ class TestEnvVarAliases:
     ) -> None:
         target = tmp_path / "custom_activity.sqlite"
         monkeypatch.setenv("ONEIRIC_ACTIVITY_STORE", str(target))
-        monkeypatch.delenv(
-            "ONEIRIC_RUNTIME_PATHS__DOMAIN_ACTIVITY_PATH", raising=False
-        )
+        monkeypatch.delenv("ONEIRIC_RUNTIME_PATHS__DOMAIN_ACTIVITY_PATH", raising=False)
         monkeypatch.delenv("ONEIRIC_LOG_LEVEL", raising=False)
-        monkeypatch.delenv(
-            "ONEIRIC_RUNTIME_SUPERVISOR__ENABLED", raising=False
-        )
+        monkeypatch.delenv("ONEIRIC_RUNTIME_SUPERVISOR__ENABLED", raising=False)
         # Run from a fresh cwd so load_settings() does not see a project yaml
         monkeypatch.chdir(tmp_path)
         s = load_settings()
@@ -234,9 +265,7 @@ class TestEnvVarAliases:
     ) -> None:
         monkeypatch.setenv("ONEIRIC_LOG_LEVEL", "DEBUG")
         monkeypatch.delenv("ONEIRIC_ACTIVITY_STORE", raising=False)
-        monkeypatch.delenv(
-            "ONEIRIC_RUNTIME_SUPERVISOR__ENABLED", raising=False
-        )
+        monkeypatch.delenv("ONEIRIC_RUNTIME_SUPERVISOR__ENABLED", raising=False)
         monkeypatch.chdir(tmp_path)
         s = load_settings()
         assert s.logging.level == "DEBUG"

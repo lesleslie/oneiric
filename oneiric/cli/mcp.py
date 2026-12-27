@@ -7,9 +7,10 @@ and query the substrate HTTP server.
 Auth wiring (REQ-006): config flows through ``oneiric.core.config.load_settings()``
 — XDG + project + env layers (10 layers total, per
 ``oneiric/core/config.py:316-516``). The ``auth:`` block is typed as
-``OneiricSettings.auth`` (REQ-CLI-XDG-002). Env vars
-(``ONEIRIC_AUTH_*``) overlay at :func:`_load_auth_from_settings` call time
-via :meth:`OneiricMCPAuthConfig.from_env` so the REQ-006 contract is
+``OneiricSettings.auth`` (REQ-CLI-XDG-002) and binds from the YAML layers
+(Plan 16 Task 3). Env vars (``ONEIRIC_AUTH_*``) overlay at
+:func:`_load_auth_from_settings` call time via
+:meth:`OneiricMCPAuthConfig.from_env` so the REQ-006 contract is
 preserved. The default :func:`_build_provider_factories` returns ``{}`` so
 the CLI can be exercised standalone; production environments wire their
 provider constructors (e.g. JWT, OIDC) in the settings loader before
@@ -107,8 +108,10 @@ def _load_auth_from_settings() -> OneiricMCPAuthConfig:
     Reads ``settings.auth`` (typed ``OneiricMCPAuthConfig`` per
     REQ-CLI-XDG-002) from the XDG-compliant ``load_settings(project_name="oneiric")``
     loader and applies the env-var overlay via
-    :meth:`OneiricMCPAuthConfig.from_env`. Precedence: env var > typed
-    field value > dataclass default.
+    :meth:`OneiricMCPAuthConfig.from_env`. Precedence: env var > YAML-bound
+    field value > model default. The overlay input is
+    ``settings.auth.model_dump()`` — the auth field is a Pydantic model, so
+    ``vars()`` is not the contract.
 
     The legacy ``load_yaml_auth_section()`` path that read
     ``~/.oneiric/settings.yaml`` directly is dropped — the same YAML keys
@@ -122,7 +125,7 @@ def _load_auth_from_settings() -> OneiricMCPAuthConfig:
         project_name="oneiric",
         project_root=Path(__file__).resolve().parent.parent.parent,
     )
-    return OneiricMCPAuthConfig.from_env(vars(settings.auth))
+    return OneiricMCPAuthConfig.from_env(settings.auth.model_dump())
 
 
 def _build_provider_factories() -> dict[

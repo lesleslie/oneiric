@@ -15,12 +15,14 @@ Provides custom sources wired into OneiricSettings'
   ``init_settings``) so the alias wins over YAML layers, matching the
   legacy precedence.
 - ``_AuthExcludingYamlSource`` — wraps ``YamlConfigSettingsSource`` and
-  strips the ``auth:`` key. ``OneiricMCPAuthConfig`` is a stdlib
-  ``@dataclass`` (not a Pydantic model); pydantic-settings cannot
-  decorate it for env-var / YAML merge. The CLI applies the env-var
-  overlay via ``OneiricMCPAuthConfig.from_env()`` at the call site.
-- ``_AuthExcludingEnvSource`` — wraps ``EnvSettingsSource`` and applies
-  the same ``auth:`` exclusion.
+  strips only the ``profile:`` key. ``auth:`` binds: ``OneiricMCPAuthConfig``
+  is a Pydantic model, so pydantic-settings validates the YAML block.
+  ``profile:`` stays out-of-band — ``ONEIRIC_PROFILE`` is read via
+  ``os.getenv`` and applied by ``apply_profile_with_fallback``.
+- ``_AuthExcludingEnvSource`` — wraps ``EnvSettingsSource`` and strips
+  both ``auth:`` and ``profile:`` so ``ONEIRIC_AUTH_*`` (single or
+  nested form) remains handled only by
+  ``OneiricMCPAuthConfig.from_env()`` at the call site.
 - ``OneiricManifestSource`` — reads adapter/pack manifests from the
   ``oneiric remote-sync`` cache. Returns an empty dict (no-op) when no
   manifest URL is configured.
@@ -74,15 +76,19 @@ _LEGACY_ALIAS_OVERRIDES: dict[str, dict[str, Any]] = {
 
 
 def strip_auth(data: dict[str, Any]) -> dict[str, Any]:
-    """Return ``data`` with out-of-band-managed keys removed.
+    """Return ``data`` with the env/dotenv out-of-band keys removed.
+
+    The env and dotenv wrappers use this helper; the YAML wrapper uses
+    :func:`strip_profile` instead, because ``auth:`` binds from YAML.
 
     Strips two top-level fields the CLI consumes via ``os.getenv``
     rather than via the pydantic-settings source chain:
 
-    - ``auth`` — typed ``OneiricMCPAuthConfig`` dataclass (pydantic-
-      settings cannot decorate a stdlib dataclass for env/YAML merge).
-      The CLI applies ``ONEIRIC_AUTH_*`` overlay via
-      ``OneiricMCPAuthConfig.from_env()`` at the call site.
+    - ``auth`` — typed ``OneiricMCPAuthConfig``. The CLI applies the
+      ``ONEIRIC_AUTH_*`` overlay via ``OneiricMCPAuthConfig.from_env()``
+      at the call site, so the env source must never bind the field
+      (neither the single-underscore nor the nested ``ONEIRIC_AUTH__*``
+      form).
     - ``profile`` — typed ``RuntimeProfileConfig``. ``ONEIRIC_PROFILE``
       is read directly via ``os.getenv`` in ``_initialize_state`` and
       applied via ``apply_profile_with_fallback``. Letting the env
@@ -96,25 +102,37 @@ def strip_auth(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def strip_profile(data: dict[str, Any]) -> dict[str, Any]:
+    """Return ``data`` with only the ``profile:`` key removed.
+
+    The YAML-layer counterpart of :func:`strip_auth`: ``auth:`` stays in
+    the payload so pydantic-settings binds it to the typed
+    ``OneiricMCPAuthConfig`` model, while ``profile:`` remains
+    out-of-band (see :func:`strip_auth` for why).
+    """
+    if "profile" in data and isinstance(data["profile"], dict):
+        data.pop("profile", None)
+    return data
+
+
 class _AuthExcludingYamlSource(YamlConfigSettingsSource):
     """YamlConfigSettingsSource variant that drops out-of-band-managed keys.
 
-    Strips ``auth:`` and ``profile:`` from the YAML payload so the
-    typed (and/or dataclass-backed) fields aren't subjected to
-    pydantic-settings' per-field env-var handling. See
-    :func:`strip_auth` for the rationale; the prefix ``_Auth`` is
-    historic — the function strips more than just ``auth``.
+    Strips ``profile:`` from the YAML payload and leaves ``auth:`` in
+    place — the typed ``OneiricMCPAuthConfig`` model binds it. See
+    :func:`strip_profile` for the rationale; the prefix ``_Auth`` is
+    historic.
     """
 
     def __call__(self) -> dict[str, Any]:
-        return strip_auth(super().__call__())
+        return strip_profile(super().__call__())
 
 
 class _AuthExcludingEnvSource(EnvSettingsSource):
     """EnvSettingsSource variant that drops out-of-band-managed keys.
 
-    Same rationale as :class:`_AuthExcludingYamlSource`. Class name
-    is historic (kept for grep-ability vs. the legacy
+    Strips ``auth:`` and ``profile:`` — see :func:`strip_auth`. Class
+    name is historic (kept for grep-ability vs. the legacy
     ``settings_customise_sources`` reference).
 
     The ``get_field_value`` override returns ``(None, field_name, False)``
@@ -137,7 +155,7 @@ class _AuthExcludingEnvSource(EnvSettingsSource):
 
         ``get_field_value`` returning ``None`` only blocks the top-level
         ``auth`` / ``profile`` field. pydantic-settings' nested-delimiter
-        resolution still walks the auth dataclass for subkeys
+        resolution still walks the auth model for subkeys
         (``ONEIRIC_AUTH__ENABLED`` → ``{"auth": {"enabled": "true"}}``),
         so we strip the keys post-hoc. See plan §Phase 1 task 1.10
         ("auth env vars handled at from_env()") — the post-hoc strip
@@ -342,12 +360,11 @@ def build_yaml_layers(
 class _AuthExcludingDotEnvSource(DotEnvSettingsSource):
     """DotEnvSettingsSource variant that drops out-of-band-managed keys.
 
-    Parity with :class:`_AuthExcludingYamlSource` and
-    :class:`_AuthExcludingEnvSource`. Currently a no-op because
-    ``OneiricSettings.model_config`` does not declare ``env_file``;
-    defensive in case a future change re-enables ``.env`` loading —
-    without this wrapper, the ``auth:`` block in a project ``.env``
-    would re-enter the merge path.
+    Parity with :class:`_AuthExcludingEnvSource` (strips ``auth:`` and
+    ``profile:``). Currently a no-op because ``OneiricSettings.model_config``
+    does not declare ``env_file``; defensive in case a future change
+    re-enables ``.env`` loading — without this wrapper, the ``auth:``
+    block in a project ``.env`` would re-enter the merge path.
     """
 
     def __call__(self) -> dict[str, Any]:
@@ -363,4 +380,5 @@ __all__ = [
     "_SubstrateEnvSource",
     "build_yaml_layers",
     "strip_auth",
+    "strip_profile",
 ]
