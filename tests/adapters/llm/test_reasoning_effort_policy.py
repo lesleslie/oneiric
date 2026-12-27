@@ -52,7 +52,7 @@ def _make_provider(
 def test_valid_effort_levels_are_accepted() -> None:
     config = ProviderConfig(
         reasoning_effort={
-            "MiniMax-M3": "adaptive",
+            "DeepSeek-Flash": "adaptive",
             "MiniMax-M3.1-Flash": "low",
             "a": "medium",
             "b": "high",
@@ -73,14 +73,14 @@ def test_none_is_rejected() -> None:
 
 def test_disabled_is_rejected() -> None:
     with pytest.raises(ValidationError) as excinfo:
-        ProviderConfig(reasoning_effort={"MiniMax-M3": "disabled"})
+        ProviderConfig(reasoning_effort={"DeepSeek-Flash": "disabled"})
     message = str(excinfo.value)
     assert "disabled" in message
 
 
 def test_unknown_effort_level_is_rejected() -> None:
     with pytest.raises(ValidationError) as excinfo:
-        ProviderConfig(reasoning_effort={"MiniMax-M3": "turbo"})
+        ProviderConfig(reasoning_effort={"DeepSeek-Flash": "turbo"})
     message = str(excinfo.value)
     assert "turbo" in message
     assert "adaptive" in message
@@ -134,7 +134,7 @@ async def test_a_model_absent_from_the_map_sends_no_effort_field(
         ProviderConfig(
             name="minimax",
             base_url="https://127.0.0.1/v1",
-            reasoning_effort={"MiniMax-M3": "adaptive"},
+            reasoning_effort={"DeepSeek-Flash": "adaptive"},
         )
     )
 
@@ -169,11 +169,11 @@ async def test_the_lookup_key_is_the_resolved_model() -> None:
             name="minimax",
             base_url="https://127.0.0.1/v1",
             task_routing={"quick": "MiniMax-M3.1-Flash"},
-            reasoning_effort={"MiniMax-M3.1-Flash": "low", "MiniMax-M3": "adaptive"},
+            reasoning_effort={"MiniMax-M3.1-Flash": "low", "DeepSeek-Flash": "adaptive"},
         )
     )
 
-    await provider.execute({**TASK, "model": "MiniMax-M3", "task_type": "quick"})
+    await provider.execute({**TASK, "model": "DeepSeek-Flash", "task_type": "quick"})
 
     kwargs = client.chat.completions.create.call_args.kwargs
     assert kwargs["model"] == "MiniMax-M3.1-Flash"

@@ -51,11 +51,11 @@ def test_xdg_override_is_partial_and_does_not_consume_other_settings(
         "routing:\n"
         "  providers:\n"
         "    minimax-anthropic:\n"
-        "      task_routing: {simple: MiniMax-M3}\n"
+        "      task_routing: {simple: DeepSeek-Flash}\n"
         "    openai: {enabled: false}\n"
     )
     catalogue = load_catalogue()
-    assert resolve_task_model("SIMPLE", catalogue) == "MiniMax-M3"
+    assert resolve_task_model("SIMPLE", catalogue) == "DeepSeek-Flash"
     assert resolve_task_model("CODE_REVIEW", catalogue) == "MiniMax-M4"
     monkeypatch.setenv("OPENAI_API_KEY", "test-openai")
     with pytest.raises(LookupError, match="gpt-6-luna"):

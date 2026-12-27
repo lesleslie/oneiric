@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 # minimax-openai: that upstream is chat-completions-only and cannot serve the
 # Anthropic ingress's responses-shaped requests.
 _CHAIN: tuple[tuple[str, str, Surface], ...] = (
-    ("minimax-anthropic", "MiniMax-M3", Surface.ANTHROPIC),
+    ("minimax-anthropic", "DeepSeek-Flash", Surface.ANTHROPIC),
     ("minimax-anthropic", "MiniMax-M3.1-Flash", Surface.ANTHROPIC),
     ("openai", "gpt-6-luna", Surface.OPENAI),
 )

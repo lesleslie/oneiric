@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 #:
 #: There is deliberately no "off" member. Thinking is never disabled:
 #: ``MiniMax-M3.1-Flash`` answers 400 for a disable request, and
-#: ``MiniMax-M3`` answering without thinking is a decision no operator
+#: ``DeepSeek-Flash`` answering without thinking is a decision no operator
 #: configuration should be able to make.
 REASONING_EFFORT_LEVELS = frozenset(
     {"adaptive", "low", "medium", "high", "xhigh", "max"}
@@ -76,7 +76,7 @@ class ProviderConfig(BaseModel):
     #:
     #: There is deliberately no "off" member. Thinking is never disabled:
     #: ``MiniMax-M3.1-Flash`` answers 400 for a disable request, and
-    #: ``MiniMax-M3`` answering without thinking is a decision no operator
+    #: ``DeepSeek-Flash`` answering without thinking is a decision no operator
     #: configuration should be able to make.
     reasoning_effort: dict[str, str] = {}
 

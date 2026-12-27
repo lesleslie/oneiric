@@ -6,7 +6,7 @@ providers:
     wire_format: anthropic
     models: &minimax_models
       deep: MiniMax-M4
-      balanced: MiniMax-M3
+      balanced: DeepSeek-Flash
       fast: MiniMax-M3.1-Flash
     task_routing: &minimax_routes
       SIMPLE: MiniMax-M3.1-Flash
@@ -30,7 +30,7 @@ providers:
       FALLBACK_HIGHSPEED: MiniMax-M3.1-Flash
     reasoning_effort: &minimax_effort
       MiniMax-M4: high
-      MiniMax-M3: adaptive
+      DeepSeek-Flash: adaptive
       MiniMax-M3.1-Flash: low
   minimax-openai:
     base_url: https://api.minimax.io/v1
@@ -55,15 +55,15 @@ providers:
       endpoint: endpoint-default
 
 alias_map:
-  claude-fable-5-1: MiniMax-M3
+  claude-fable-5-1: DeepSeek-Flash
   claude-haiku-4-5: MiniMax-M3.1-Flash
   claude-haiku-5-5: MiniMax-M3.1-Flash
-  claude-mythos-5-1: MiniMax-M3
+  claude-mythos-5-1: DeepSeek-Flash
   claude-opus-4-6: MiniMax-M4
   claude-opus-5-5: MiniMax-M4
   claude-opus-5.5: MiniMax-M4
   claude-sonnet-4-6: MiniMax-M3.1-Flash
   claude-sonnet-4.6: MiniMax-M3.1-Flash
-  claude-sonnet-5-5: MiniMax-M3
+  claude-sonnet-5-5: DeepSeek-Flash
 
 fallback_chain: [minimax-anthropic, minimax-openai, openai]

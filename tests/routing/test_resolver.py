@@ -57,12 +57,12 @@ def test_provider_spec_carries_its_wire_format_and_models() -> None:
         {
             "name": "minimax-openai",
             "wire_format": "openai",
-            "models": {"balanced": "MiniMax-M3"},
+            "models": {"balanced": "DeepSeek-Flash"},
         }
     )
 
     assert provider.wire_format is Surface.OPENAI
-    assert provider.models == {"balanced": "MiniMax-M3"}
+    assert provider.models == {"balanced": "DeepSeek-Flash"}
 
 
 def test_surface_names_the_two_protocols() -> None:

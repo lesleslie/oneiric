@@ -10,7 +10,7 @@ from oneiric.routing import load_catalogue
 from oneiric.routing.chain import provider_chain
 
 _EXPECTED_CHAIN = [
-    "minimax-anthropic:MiniMax-M3",
+    "minimax-anthropic:DeepSeek-Flash",
     "minimax-anthropic:MiniMax-M3.1-Flash",
     "openai:gpt-6-luna",
 ]
