@@ -121,7 +121,7 @@ def _is_metadata_host(host: str) -> bool:
 def _is_loopback(host: str) -> bool:
     """Return True for loopback hosts (127.0.0.1, ::1, localhost).
 
-    Mirrors ``oneiric.adapters.llm.bifrost._is_loopback``. The duplication is
+    Mirrors the loopback policy used by Oneiric's URL validators. The duplication is
     deliberate: adapters do not import across each other, so each module
     keeps its own copy. Keep the two in sync.
     """

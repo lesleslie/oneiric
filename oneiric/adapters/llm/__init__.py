@@ -22,8 +22,6 @@ __all__ = [
     "AllProvidersExhaustedError",
     "AnthropicLLMAdapter",
     "AnthropicLLMSettings",
-    "BifrostLLMRouter",
-    "BifrostLLMSettings",
     "CircuitBreaker",
     "FallbackChainAdapter",
     "LLMBase",
@@ -44,11 +42,8 @@ __all__ = [
     "OpenAILLMSettings",
     "ProviderConfig",
     "ProviderUnavailableError",
-    "RouteKind",
     "TaskType",
     "UnsupportedModalityError",
-    "get_router",
-    "reset_router_for_tests",
 ]
 
 
@@ -56,13 +51,6 @@ if TYPE_CHECKING:
     from oneiric.adapters.llm.anthropic import (
         AnthropicLLMAdapter,
         AnthropicLLMSettings,
-    )
-    from oneiric.adapters.llm.bifrost import (
-        BifrostLLMRouter,
-        BifrostLLMSettings,
-        RouteKind,
-        get_router,
-        reset_router_for_tests,
     )
     from oneiric.adapters.llm.config import (
         REASONING_EFFORT_LEVELS,
@@ -107,8 +95,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     ),
     "AnthropicLLMAdapter": ("oneiric.adapters.llm.anthropic", "AnthropicLLMAdapter"),
     "AnthropicLLMSettings": ("oneiric.adapters.llm.anthropic", "AnthropicLLMSettings"),
-    "BifrostLLMRouter": ("oneiric.adapters.llm.bifrost", "BifrostLLMRouter"),
-    "BifrostLLMSettings": ("oneiric.adapters.llm.bifrost", "BifrostLLMSettings"),
     "CircuitBreaker": ("oneiric.adapters.llm.fallback", "CircuitBreaker"),
     "FallbackChainAdapter": ("oneiric.adapters.llm.fallback", "FallbackChainAdapter"),
     "LLMBase": ("oneiric.adapters.llm.llm_interface", "LLMBase"),
@@ -139,16 +125,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "oneiric.adapters.llm.config",
         "REASONING_EFFORT_LEVELS",
     ),
-    "RouteKind": ("oneiric.adapters.llm.bifrost", "RouteKind"),
     "TaskType": ("oneiric.adapters.llm.types", "TaskType"),
     "UnsupportedModalityError": (
         "oneiric.adapters.llm.exceptions",
         "UnsupportedModalityError",
-    ),
-    "get_router": ("oneiric.adapters.llm.bifrost", "get_router"),
-    "reset_router_for_tests": (
-        "oneiric.adapters.llm.bifrost",
-        "reset_router_for_tests",
     ),
 }
 

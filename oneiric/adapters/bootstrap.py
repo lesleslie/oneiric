@@ -24,8 +24,8 @@ def builtin_adapter_metadata() -> list[AdapterMetadata]:
     Claude Code hooks that publish one bus event per tool call -- paid
     that tax on the tool-call critical path for no reason.
     """
-    # Lazy import keeps the oneiric cold-start path from pulling the
-    # bifrost module on every run (3-agent F8 fix: stay inside the
+    # Lazy import keeps the oneiric cold-start path from pulling in
+    # adapter modules on every run (3-agent F8 fix: stay inside the
     # single ``oneiric.adapters`` package namespace).
     from .cache import (
         MemoryCacheAdapter,
@@ -54,7 +54,6 @@ def builtin_adapter_metadata() -> list[AdapterMetadata]:
     from .http import AioHTTPAdapter, HTTPClientAdapter
     from .identity import Auth0IdentityAdapter
     from .llm import AnthropicLLMAdapter, OpenAILLMAdapter
-    from .llm.bifrost import BifrostLLMRouter
     from .messaging import (
         APNSPushAdapter,
         FCMPushAdapter,
@@ -162,7 +161,6 @@ def builtin_adapter_metadata() -> list[AdapterMetadata]:
         SCPFileTransferAdapter.metadata,
         HTTPArtifactAdapter.metadata,
         HTTPSUploadAdapter.metadata,
-        BifrostLLMRouter.metadata,
     ]
 
 

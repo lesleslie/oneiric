@@ -205,7 +205,6 @@ class LLMSettings(BaseModel):
             "default_provider",
             "fallback_chain",
             "free_tier_provider",
-            "bifrost",
             "providers",
         }
         providers: dict[str, Any] = data.get("providers", {})

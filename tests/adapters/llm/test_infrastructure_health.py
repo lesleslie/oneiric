@@ -47,10 +47,8 @@ def test_openai_metadata_present() -> None:
 def test_register_builtin_adapters_runs() -> None:
     """The registration path is a no-error side effect when called on a
     fresh ``Resolver``. This is the path ``oneiric.adapters.bootstrap.
-    register_builtin_adapters`` takes — the lazy ``BifrostLLMRouter``
-    entry is added inside the same call, so the lazy-import branch
-    must also succeed (covered by ``test_metadata_registered`` in
-    ``test_bifrost.py``)."""
+    register_builtin_adapters`` takes — the lazy imports must also
+    succeed."""
     resolver = Resolver()
     register_builtin_adapters(resolver)
     # No assertion: success is the test. The Resolver is populated
@@ -72,7 +70,7 @@ def test_existing_llm_metadata_shape_is_valid() -> None:
     assert len(llm_entries) >= 2  # anthropic + openai
     for entry in llm_entries:
         assert entry.category == "llm"
-        assert entry.provider in {"anthropic", "openai", "bifrost"}
+        assert entry.provider in {"anthropic", "openai"}
         assert entry.factory  # non-empty
         assert " " in entry.factory  # per 3-agent F7 fix (space after colon)
 
