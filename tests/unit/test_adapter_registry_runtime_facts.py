@@ -10,17 +10,23 @@ record with ``origin``/``reported_by``/``runtime_reported_at``
 provenance, ``store_adapter_async`` marks new records ``origin="stored"``
 and never touches runtime fields, and ``count_with_runtime_facts_async``
 counts records with non-empty facts.
+
+Plan #16 Task 7: the pure helpers behind the ``oneiric_report_runtime``
+identity binding — the per-component ``(domain, key, provider)``
+namespace allowlist and the canonical payload digest — are pinned here.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import json
 from pathlib import Path
 
 import pytest
 
+from oneiric.mcp import server as oneiric_server
 from oneiric.mcp.adapter_registry import (
     OneiricAdapterRegistry,
     _sanitize_runtime_facts,
@@ -444,3 +450,70 @@ class TestProvenance:
             caller_component="empty",
         )
         assert await registry.count_with_runtime_facts_async() == 1
+
+
+class TestReportIdentityHelpers:
+    """Plan #16 Task 7: pure helpers behind the report tool's identity binding."""
+
+    @staticmethod
+    def _allowed(caller_component: str, domain: str, key: str, provider: str) -> bool:
+        return oneiric_server._report_namespace_allowed(
+            caller_component=caller_component,
+            domain=domain,
+            key=key,
+            provider=provider,
+        )
+
+    def test_mahavishnu_may_only_write_engine_ids_with_provider_equal_to_key(
+        self,
+    ) -> None:
+        assert self._allowed("mahavishnu", "engine", "prefect", "prefect") is True
+        assert self._allowed("mahavishnu", "engine", "prefect", "temporal") is False
+        assert self._allowed("mahavishnu", "component", "prefect", "prefect") is False
+        assert self._allowed("mahavishnu", "agent", "prefect", "prefect") is False
+
+    def test_akosha_may_only_write_agent_ids_under_the_akosha_provider(self) -> None:
+        assert self._allowed("akosha", "agent", "seer", "akosha") is True
+        assert self._allowed("akosha", "agent", "seer", "other") is False
+        assert self._allowed("akosha", "engine", "prefect", "prefect") is False
+        assert self._allowed("akosha", "component", "akosha", "akosha") is False
+
+    def test_session_buddy_and_crackerjack_may_only_write_their_component_id(
+        self,
+    ) -> None:
+        for component in ("session-buddy", "crackerjack"):
+            assert self._allowed(component, "component", component, component) is True
+            assert self._allowed(component, "component", "other", component) is False
+            assert self._allowed(component, "component", component, "other") is False
+            assert self._allowed(component, "engine", component, component) is False
+
+    def test_unknown_component_must_use_the_component_namespace(self) -> None:
+        assert self._allowed("widget", "component", "widget", "widget") is True
+        assert self._allowed("widget", "adapter", "widget", "widget") is False
+        assert self._allowed("widget", "component", "other", "widget") is False
+        assert self._allowed("widget", "component", "widget", "other") is False
+
+    def test_canonical_payload_sha256_is_order_independent_and_12_hex(self) -> None:
+        first = oneiric_server._canonical_payload_sha256(
+            {"b": 1, "a": {"z": 2, "y": [1, 2]}}
+        )
+        second = oneiric_server._canonical_payload_sha256(
+            {"a": {"y": [1, 2], "z": 2}, "b": 1}
+        )
+        expected = hashlib.sha256(b'{"a":{"y":[1,2],"z":2},"b":1}').hexdigest()[:12]
+
+        assert first == second == expected
+        assert len(first) == 12
+
+    def test_canonical_payload_sha256_keeps_non_ascii_unescaped(self) -> None:
+        facts = {"name": "ünïcode"}
+        digest = oneiric_server._canonical_payload_sha256(facts)
+
+        assert digest == hashlib.sha256('{"name":"ünïcode"}'.encode()).hexdigest()[:12]
+        # Default separators/escaping would hash a different canonical string.
+        assert (
+            digest
+            != hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()[
+                :12
+            ]
+        )

@@ -31,15 +31,19 @@ the mcp-common contract).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 import os
 import time
 from typing import TYPE_CHECKING, Any, Protocol
 
 from fastmcp import FastMCP
 from mcp_common.auth.config import AuthConfig
+from mcp_common.auth.context import resolve_principal
 from mcp_common.auth.decorator import require_auth
+from mcp_common.auth.exceptions import AuthenticationRequiredError
 from mcp_common.auth.middleware import BearerTokenMiddleware
 from mcp_common.auth.permissions import Permission
 from mcp_common.auth.provider import IdentityProvider
@@ -77,6 +81,62 @@ if TYPE_CHECKING:  # pragma: no cover - guarded import
 # REQ-RCR-008: per-call audit log for every oneiric_report_runtime call.
 # Structured log fields are picked up by Oneiric's JSON logger formatter.
 _runtime_audit_logger = _oneiric_get_logger("oneiric.mcp.runtime_registry.audit")
+
+# Plan #16 Task 7: identity rejections (caller_component mismatch, namespace
+# violation) are security events, so they go through the stdlib logger —
+# operator pipelines and pytest's caplog both see them, which the
+# structlog-backed audit logger above does not guarantee in every
+# deployment (structlog's default factory writes straight to stdout).
+_report_identity_logger = logging.getLogger(__name__)
+
+# The /health feed oneiric_report_runtime owns (see _resolve_feeds).
+_RUNTIME_REGISTRY_FEED = "runtime_registry"
+
+
+def _canonical_payload_sha256(runtime_facts: dict[str, Any]) -> str:
+    """Return the 12-hex canonical digest of a caller's ``runtime_facts``.
+
+    The digest is taken over
+    ``json.dumps(runtime_facts, sort_keys=True, separators=(",", ":"),
+    ensure_ascii=False)``, so the same payload hashes identically whatever
+    its key order or whitespace, and a caller can recompute it to
+    correlate with the audit log entry.
+    """
+    canonical = json.dumps(
+        runtime_facts, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()[:12]
+
+
+def _report_namespace_allowed(
+    *,
+    caller_component: str,
+    domain: str,
+    key: str,
+    provider: str,
+) -> bool:
+    """Return True when *caller_component* may write ``(domain, key, provider)``.
+
+    Every component owns exactly one namespace:
+
+    * ``mahavishnu`` — engine ids, where ``provider == key``.
+    * ``akosha`` — agent ids under the ``akosha`` provider (any key).
+    * every other component (``session-buddy``, ``crackerjack``, and any
+      component Oneiric does not know) — the canonical component id:
+      ``domain == "component"`` with ``key == provider == caller_component``.
+
+    Anything else is an identity violation: an authenticated component
+    must not be able to overwrite another component's runtime facts.
+    """
+    if caller_component == "mahavishnu":
+        return domain == "engine" and provider == key
+    if caller_component == "akosha":
+        return domain == "agent" and provider == "akosha"
+    return (
+        domain == "component"
+        and key == caller_component
+        and provider == caller_component
+    )
 
 
 class _ConfigLike(Protocol):
@@ -584,6 +644,7 @@ def _register_adapter_tools(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
+    feeds: dict[str, HealthFeedState] | None = None,
 ) -> None:
     """Register the 8 ``adapter_registry`` + contract-info tools.
 
@@ -603,12 +664,13 @@ def _register_adapter_tools(
       ``oneiric_list_adapter_versions``, ``oneiric_validate_adapter``,
       ``oneiric_get_adapter_health``
 
-    Per-tool HealthFeedState aggregation is DEFERRED to a follow-up; the
-    tools do not write to the existing ``settings`` / ``context`` /
-    ``progress`` feeds (consistent with ``schedule_task``, which also
-    lacks a per-tool feed). The aggregate /health endpoint continues to
-    surface those 3 substrate feeds; adapter health is observable through
-    the ``oneiric_get_adapter_health`` tool itself.
+    ``oneiric_report_runtime`` records one cycle per call on the
+    ``runtime_registry`` feed when *feeds* carries that key (Plan #16
+    Task 7); a map without it is tolerated. The other tools do not write
+    to the ``settings`` / ``context`` / ``progress`` feeds (consistent
+    with ``schedule_task``, which also lacks a per-tool feed) — adapter
+    health stays observable through the ``oneiric_get_adapter_health``
+    tool itself.
     """
     _register_contract_info_tool(mcp, service_name=service_name)
     _register_store_adapter_tool(
@@ -620,6 +682,7 @@ def _register_adapter_tools(
         mcp,
         registry=registry,
         service_name=service_name,
+        feeds=feeds,
     )
     _register_get_adapter_tool(
         mcp,
@@ -750,6 +813,7 @@ def _register_report_runtime_tool(
     *,
     registry: OneiricAdapterRegistry,
     service_name: str,
+    feeds: dict[str, HealthFeedState] | None = None,
 ) -> None:
     """Register ``oneiric_report_runtime`` (runtime facts publisher).
 
@@ -762,6 +826,23 @@ def _register_report_runtime_tool(
     fail-closed exception to the literal ``allow_anonymous=True`` every
     other tool carries; a presented principal's exact ``Permission`` is
     still enforced on both paths.
+
+    Plan #16 Task 7 adds three guards on top of the decorator, plus feed
+    recording:
+
+    * the body re-resolves the principal through the public
+      ``resolve_principal()`` (contextvar first, FastMCP session state
+      second) and raises ``AuthenticationRequiredError`` when there is
+      none, so a call that bypasses ``@require_auth`` cannot write;
+    * ``principal.subject`` must equal ``caller_component`` — a component
+      may only publish its own facts;
+    * ``(domain, key, provider)`` must fall inside the component's
+      namespace (:func:`_report_namespace_allowed`).
+
+    A successful report records one cycle on the ``runtime_registry``
+    feed — when *feeds* carries that key — with the registry-wide
+    ``entities_count``; a persist failure records a feed error. Identity
+    rejections write nothing and record no cycle.
     """
 
     @mcp.tool()
@@ -776,6 +857,17 @@ def _register_report_runtime_tool(
         caller_component: str,
     ) -> dict[str, Any]:
         """Publish runtime facts for one adapter, auto-registering it.
+
+        Identity (Plan #16 Task 7): a principal is required — the body
+        re-checks it through ``resolve_principal()`` and raises
+        ``AuthenticationRequiredError`` when there is none — and
+        ``principal.subject`` must equal ``caller_component``. A
+        mismatch returns
+        ``{"success": False, "error": "caller_component_mismatch:
+        principal=<sub> caller_component=<arg>"}`` and logs a warning;
+        an id outside the component's namespace returns
+        ``{"success": False, "error": "report_identity_mismatch"}`` and
+        logs a warning. Neither writes, and neither records a feed cycle.
 
         An unknown ``(domain, key, provider)`` id is created as a full
         record with ``origin="reported"`` and
@@ -795,17 +887,59 @@ def _register_report_runtime_tool(
 
         Returns the adapter_id + fact_count + payload_sha256 (so the
         caller can correlate the audit log entry) plus ``created`` and
-        the registry-wide ``entities_count``. Any persist failure — a
-        corrupt registry file included — returns
-        ``{"success": False, "error": "persist_failed"}`` and never
-        raises.
+        the registry-wide ``entities_count``. ``payload_sha256`` is the
+        first 12 hex chars of the SHA-256 over
+        ``json.dumps(runtime_facts, sort_keys=True, separators=(",",
+        ":"), ensure_ascii=False)`` and ``fact_count`` is
+        ``len(runtime_facts)``. Any persist failure — a corrupt registry
+        file included — returns
+        ``{"success": False, "error": "persist_failed"}``, records a
+        ``runtime_registry`` feed error, and never raises.
         """
-        payload_bytes = json.dumps(runtime_facts, sort_keys=True).encode()
-        payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()[:12]
+        principal = await resolve_principal()
+        if principal is None:
+            # Defense in depth: @require_auth already refuses anonymous
+            # callers, but the body must not write without a principal
+            # even when it is reached directly.
+            raise AuthenticationRequiredError(
+                "Authentication required for oneiric_report_runtime"
+            )
+        if principal.subject != caller_component:
+            _report_identity_logger.warning(
+                "oneiric_report_runtime: caller_component_mismatch "
+                "principal=%s caller_component=%s",
+                principal.subject,
+                caller_component,
+            )
+            return {
+                "success": False,
+                "error": (
+                    "caller_component_mismatch: "
+                    f"principal={principal.subject} "
+                    f"caller_component={caller_component}"
+                ),
+            }
+        if not _report_namespace_allowed(
+            caller_component=caller_component,
+            domain=domain,
+            key=key,
+            provider=provider,
+        ):
+            _report_identity_logger.warning(
+                "oneiric_report_runtime: report_identity_mismatch "
+                "caller_component=%s domain=%s key=%s provider=%s",
+                caller_component,
+                domain,
+                key,
+                provider,
+            )
+            return {"success": False, "error": "report_identity_mismatch"}
+
+        payload_sha256 = _canonical_payload_sha256(runtime_facts)
         fact_count = len(runtime_facts)
-        caller_pid = os.getpid()
+        state = (feeds or {}).get(_RUNTIME_REGISTRY_FEED)
         audit_extra: dict[str, Any] = {
-            "caller_pid": caller_pid,
+            "caller_pid": os.getpid(),
             "caller_component": caller_component,
             "domain": domain,
             "key": key,
@@ -825,15 +959,24 @@ def _register_report_runtime_tool(
                 runtime_facts=runtime_facts,
                 caller_component=caller_component,
             )
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001 — mcp_tool_handler: any persist failure is returned as persist_failed, never raised
             # A corrupt registry must not turn a report into a tool error.
-            # Only the exception TYPE is audited — never the payload.
+            # Only the exception TYPE is audited — never the payload,
+            # the settings, or a token.
             audit_extra["status"] = "fail"
             audit_extra["reason"] = type(exc).__name__
             _runtime_audit_logger.error("runtime-audit", extra=audit_extra)
+            if state is not None:
+                _record_feed_error(state)
             return {"success": False, "error": "persist_failed"}
         audit_extra["status"] = "ok"
+        audit_extra["created"] = created
+        audit_extra["entities_count"] = entities_count
         _runtime_audit_logger.info("runtime-audit", extra=audit_extra)
+        if state is not None:
+            _record_feed_success(state, entities_count=entities_count)
         return {
             "success": True,
             "adapter_id": adapter_id,
@@ -1128,7 +1271,9 @@ def build_mcp_server(
             raises ``RuntimeError`` at startup so the misconfiguration is
             observable before the first ``schedule_task`` call.
         health_feeds: injectable per-route HealthFeedState map for
-            the /health route. Created lazily here if not supplied.
+            the /health route, including the ``runtime_registry`` feed
+            ``oneiric_report_runtime`` records on. Created lazily here
+            if not supplied.
         adapter_registry: OneiricAdapterRegistry instance for the
             adapter_registry tool group. Created lazily here if not
             supplied (defaults to ``~/.oneiric/adapter_registry.json``).
@@ -1220,6 +1365,7 @@ def build_mcp_server(
         mcp,
         registry=resolved_adapter_registry,
         service_name=auth_config.service_name,
+        feeds=resolved_feeds,
     )
     # Phase 3: register the server-published agents tools (oneiric-specialist
     # plus one per-domain specialist for every domain with >=2 providers).
