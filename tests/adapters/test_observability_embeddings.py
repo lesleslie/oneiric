@@ -167,8 +167,8 @@ def test_otel_storage_settings_rejects_non_postgresql_scheme() -> None:
 
     with pytest.raises(ValueError, match="postgresql://"):
         OTelStorageSettings(
-            connection_string="mysql://user:pass@host/db"
-        )  # betterleaks:allow -- synthetic test input
+            connection_string="mysql://user:pass@host/db"  # betterleaks:allow -- synthetic test input
+        )
 
 
 # ---------------------------------------------------------------------------

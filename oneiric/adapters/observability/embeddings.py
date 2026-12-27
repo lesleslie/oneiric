@@ -337,7 +337,7 @@ class EmbeddingService:
                 dimensions=config.dimensions,
                 api_key=config.api_key,
                 base_url=config.base_url,
-                timeout=float(self._settings.openai_timeout_seconds),
+                timeout=self._settings.openai_timeout_seconds,
                 batch_size=self._settings.batch_size,
                 native_width=config.native_width,
                 supports_server_truncation=config.supports_server_truncation,
