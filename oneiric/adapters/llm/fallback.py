@@ -17,6 +17,8 @@ from .provider import OpenAICompatibleProvider
 
 logger = logging.getLogger(__name__)
 
+__all__ = ["CircuitBreaker", "FallbackChain"]
+
 
 class CircuitBreaker:
     """Simple circuit breaker for a single provider.

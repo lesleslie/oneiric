@@ -510,7 +510,7 @@ llm = [
 # `typesafe-sdk`. Optional, so Oneiric takes no mandatory new dependency:
 # install with `uv sync --group routing`.
 routing = [
-    "pydantic-ai-slim[typesafe]~=2.71",
+    "pydantic-ai-slim[typesafe,anthropic,openai]~=2.71",
 ]
 "messaging-mailgun" = [
     "httpx2>=0.28.1",
