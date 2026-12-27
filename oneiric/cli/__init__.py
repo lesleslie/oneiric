@@ -26,6 +26,7 @@ from oneiric.actions.metadata import ActionMetadata
 from oneiric.adapters import AdapterBridge
 from oneiric.adapters.bootstrap import builtin_adapter_metadata
 from oneiric.adapters.metadata import AdapterMetadata, register_adapter_metadata
+from oneiric.cli.auth import auth_app
 from oneiric.cli.base import ExitCode, OneiricCLIBase
 from oneiric.cli.mcp import mcp_app
 from oneiric.core.config import (
@@ -282,6 +283,7 @@ app.add_typer(secrets_app, name="secrets")
 app.add_typer(event_app, name="event")
 app.add_typer(workflow_app, name="workflow")
 app.add_typer(mcp_app, name="mcp")
+app.add_typer(auth_app, name="auth")
 from oneiric.cli.plan_index import plan_index_app
 from oneiric.cli.routing import routing_app
 
