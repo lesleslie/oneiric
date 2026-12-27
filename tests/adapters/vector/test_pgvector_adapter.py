@@ -107,8 +107,13 @@ async def test_pgvector_helpers_and_connection_kwargs() -> None:
 
     kwargs = adapter._connection_kwargs()
     assert kwargs["host"] == "db"
+    assert kwargs["min_size"] == 1
     assert kwargs["ssl"] is True
     assert kwargs["command_timeout"] == 2.5
+
+    pooled = PgvectorAdapter(PgvectorSettings(min_connections=3, max_connections=5))
+    assert pooled._connection_kwargs()["min_size"] == 3
+    assert pooled._connection_kwargs()["max_size"] == 5
 
 
 @pytest.mark.asyncio
@@ -208,6 +213,25 @@ async def test_health_returns_true(
     result = await adapter.health()
     assert result is True
     assert any("SELECT 1" in sql for sql, _ in conn.executed)
+
+
+@pytest.mark.asyncio
+async def test_health_soft_fails_on_connect_or_auth_error() -> None:
+    """health() returns False for any connection or auth failure."""
+
+    class BrokenConnection(FakeConnection):
+        async def execute(self, sql: str, *params: object) -> None:
+            raise PermissionError("auth failed")
+
+    conn = BrokenConnection()
+    pool = FakePool(conn)
+    settings = PgvectorSettings(database="app", ensure_extension=False)
+
+    async def _pool_factory(**_kwargs: object) -> FakePool:
+        return pool
+
+    adapter = PgvectorAdapter(settings, pool_factory=_pool_factory)
+    assert await adapter.health() is False
 
 
 @pytest.mark.asyncio
@@ -835,8 +859,10 @@ async def test_existing_matching_legacy_index_is_kept() -> None:
     await adapter.create_collection("things", dimension=2, distance_metric="cosine")
 
     sqls = [sql for sql, _ in conn.executed]
-    assert not any("CREATE INDEX" in sql for sql in sqls)
+    assert not any("USING ivfflat" in sql or "USING hnsw" in sql for sql in sqls)
     assert not any("DROP INDEX" in sql for sql in sqls)
+    # The metadata GIN index is still ensured for filters.
+    assert any("USING GIN (metadata)" in sql for sql in sqls)
 
 
 @pytest.mark.asyncio
@@ -909,8 +935,9 @@ async def test_switching_method_replaces_other_ann_index() -> None:
         "DROP INDEX IF EXISTS" in sql and "vec_things_embedding_idx" in sql
         for sql in sqls
     )
-    assert any("USING hnsw" in sql for sql in sqls)
-    assert sum("CREATE INDEX" in sql for sql in sqls) == 1
+    ann_creates = [sql for sql in sqls if "USING hnsw" in sql or "USING ivfflat" in sql]
+    assert len(ann_creates) == 1
+    assert any("USING GIN (metadata)" in sql for sql in sqls)
 
 
 def test_decode_vector_converts_halfvec_like_objects() -> None:
@@ -920,5 +947,130 @@ def test_decode_vector_converts_halfvec_like_objects() -> None:
         def tolist(self) -> list[float]:
             return [0.5, 0.25]
 
+    class VectorLike:
+        def to_list(self) -> list[float]:
+            return [0.75, 0.25]
+
     assert PgvectorAdapter._decode_vector(HalfVectorLike()) == [0.5, 0.25]
+    assert PgvectorAdapter._decode_vector(VectorLike()) == [0.75, 0.25]
     assert PgvectorAdapter._decode_vector(None) == []
+
+
+@pytest.mark.asyncio
+async def test_search_per_query_ef_search_overrides_settings() -> None:
+    """A per-query ef_search overrides settings for that transaction only."""
+    adapter, conn = _adapter_with_conn(
+        PgvectorSettings(ensure_extension=False, index_type="hnsw", hnsw_ef_search=96)
+    )
+
+    await adapter.search("items", [0.1, 0.2], limit=3, ef_search=80)
+
+    assert conn.fetchval_calls == [
+        ("SELECT set_config('hnsw.ef_search', $1, true)", ("80",))
+    ]
+    assert conn.transaction_entries == 1
+    assert conn.event_log[0] == ("tx", "begin")
+    assert conn.event_log[1][0] == "fetchval"
+    assert conn.event_log[2][0] == "fetch"
+    assert conn.event_log[3] == ("tx", "commit")
+
+
+@pytest.mark.asyncio
+async def test_ivfflat_search_ignores_per_query_ef_search() -> None:
+    """ef_search only applies to HNSW; IVFFlat runs without a transaction."""
+    adapter, conn = _adapter_with_conn(PgvectorSettings(ensure_extension=False))
+
+    await adapter.search("items", [0.1, 0.2], limit=3, ef_search=80)
+
+    assert conn.fetchval_calls == []
+    assert conn.transaction_entries == 0
+
+
+@pytest.mark.asyncio
+async def test_create_collection_adds_timestamps_and_metadata_gin_index() -> None:
+    """New collections carry created_at/updated_at and a metadata GIN index."""
+    adapter, conn = _adapter_with_conn(
+        PgvectorSettings(ensure_extension=False, collection_prefix="vec_")
+    )
+
+    await adapter.create_collection("things", dimension=8, distance_metric="cosine")
+
+    sqls = [sql for sql, _ in conn.executed]
+    table_sql = next(sql for sql in sqls if "CREATE TABLE" in sql)
+    assert "created_at TIMESTAMPTZ DEFAULT NOW()" in table_sql
+    assert "updated_at TIMESTAMPTZ DEFAULT NOW()" in table_sql
+    assert any(
+        "CREATE INDEX IF NOT EXISTS vec_things_metadata_idx" in sql
+        and "USING GIN (metadata)" in sql
+        for sql in sqls
+    )
+
+
+@pytest.mark.asyncio
+async def test_upsert_refreshes_updated_at_and_insert_does_not() -> None:
+    """Upsert refreshes updated_at; plain insert leaves the column alone."""
+    adapter, conn = _adapter_with_conn(PgvectorSettings(ensure_extension=False))
+
+    await adapter.upsert("items", [VectorDocument(id="u1", vector=[0.5], metadata={})])
+    assert "updated_at = NOW()" in conn.fetchrow_calls[-1][0]
+
+    await adapter.insert("items", [VectorDocument(id="i1", vector=[0.5], metadata={})])
+    assert "updated_at" not in conn.fetchrow_calls[-1][0]
+
+
+@pytest.mark.asyncio
+async def test_insert_accepts_mapping_documents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mappings are accepted (fork parity); embedding is an accepted alias."""
+    adapter, conn = _adapter_with_conn(PgvectorSettings(ensure_extension=False))
+    monkeypatch.setattr(
+        "oneiric.adapters.vector.pgvector.uuid4",
+        lambda: UUID("00000000-0000-0000-0000-000000000456"),
+    )
+
+    inserted = await adapter.insert(
+        "items",
+        [
+            {"id": "d1", "vector": [0.1, 0.2], "metadata": {"a": 1}},
+            {"embedding": [0.3], "metadata": None},
+        ],
+    )
+
+    assert inserted == ["d1", "00000000-0000-0000-0000-000000000456"]
+    first_args = conn.fetchrow_calls[0][1]
+    assert first_args[0] == "d1"
+    assert first_args[1] == [0.1, 0.2]
+    assert json.loads(first_args[2]) == {"a": 1}
+    second_args = conn.fetchrow_calls[1][1]
+    assert second_args[0] == "00000000-0000-0000-0000-000000000456"
+    assert second_args[1] == [0.3]
+    assert json.loads(second_args[2]) == {}
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, {}),
+        ("", {}),
+        ("not json", {}),
+        ("[1, 2]", {}),
+        ('{"k": "v"}', {"k": "v"}),
+        ({"k": "v"}, {"k": "v"}),
+    ],
+)
+def test_decode_metadata_hardened(raw: object, expected: dict[str, object]) -> None:
+    """Malformed and non-object JSONB values degrade to an empty dict."""
+    assert PgvectorAdapter._decode_metadata(raw) == expected
+
+
+def test_metadata_index_name_truncates_with_digest() -> None:
+    """Long table names keep a bounded, stable metadata index name."""
+    adapter = PgvectorAdapter(PgvectorSettings(ensure_extension=False))
+    long_name = "v" * 80
+
+    first = adapter._metadata_index_name(long_name)
+    assert len(first) <= 63
+    assert "metadata" in first
+    assert first == adapter._metadata_index_name(long_name)
+    assert first != adapter._metadata_index_name("v" * 79)

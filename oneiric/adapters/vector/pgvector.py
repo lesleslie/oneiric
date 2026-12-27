@@ -60,6 +60,11 @@ class PgvectorSettings(VectorBaseSettings):
     db_schema: str = "public"
     collection_prefix: str = "vectors_"
     statement_timeout_ms: int | None = Field(default=None, ge=1)
+    min_connections: int = Field(
+        default=1,
+        ge=1,
+        description="Minimum number of connections kept in the asyncpg pool.",
+    )
     ssl: bool = False
     ensure_extension: bool = True
     ivfflat_lists: int = Field(
@@ -187,7 +192,8 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             async with self._connection() as conn:
                 await conn.execute("SELECT 1;")
             return True
-        except (OSError, RuntimeError) as exc:  # pragma: no cover - defensive
+        # Health probes soft-fail to False on any connect/auth error.
+        except Exception as exc:  # pragma: no cover - defensive
             self._logger.warning("pgvector-health-failed", error=str(exc))
             return False
 
@@ -205,6 +211,7 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
         limit: int = 10,
         filter_expr: dict[str, Any] | None = None,
         include_vectors: bool = False,
+        ef_search: int | None = None,
         *,
         namespace: str | None = None,
         **_: Any,
@@ -235,7 +242,7 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
         async with self._connection() as conn:
             if self._settings.index_type == "hnsw":
                 async with conn.transaction():
-                    await self._apply_hnsw_ef_search(conn)
+                    await self._apply_hnsw_ef_search(conn, ef_search)
                     records = await conn.fetch(query, *params)
             else:
                 records = await conn.fetch(query, *params)
@@ -256,7 +263,7 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
     async def insert(
         self,
         collection: str,
-        documents: list[VectorDocument],
+        documents: Sequence[VectorDocument | dict[str, Any]],
         **_: Any,
     ) -> list[str]:
         return await self._write_documents(collection, documents, upsert=False)
@@ -264,7 +271,7 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
     async def upsert(
         self,
         collection: str,
-        documents: list[VectorDocument],
+        documents: Sequence[VectorDocument | dict[str, Any]],
         **_: Any,
     ) -> list[str]:
         return await self._write_documents(collection, documents, upsert=True)
@@ -353,6 +360,7 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             await self._ensure_ann_index(
                 conn, schema, table_name, qualified, operator_class
             )
+            await self._ensure_metadata_index(conn, table_name, qualified)
         return True
 
     def _create_table_sql(self, qualified: str, dimension: int) -> str:
@@ -361,7 +369,9 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             CREATE TABLE IF NOT EXISTS {qualified} (
                 id TEXT PRIMARY KEY,
                 embedding {vector_type}({dimension}),
-                metadata JSONB DEFAULT '{{}}'::jsonb
+                metadata JSONB DEFAULT '{{}}'::jsonb,
+                created_at TIMESTAMPTZ DEFAULT NOW(),
+                updated_at TIMESTAMPTZ DEFAULT NOW()
             )
             """
 
@@ -412,6 +422,26 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
         # support parameterized identifiers.
         await conn.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             self._create_index_sql(desired_name, qualified, operator_class)
+        )
+
+    def _metadata_index_name(self, table_name: str) -> str:
+        suffix = "_metadata_idx"
+        if len(table_name) + len(suffix) <= MAX_IDENTIFIER_LENGTH:
+            return f"{table_name}{suffix}"
+        digest = hashlib.sha256(table_name.encode()).hexdigest()[:8]
+        short_suffix = f"_metadata_{digest}_idx"
+        base = table_name[: MAX_IDENTIFIER_LENGTH - len(short_suffix)]
+        return f"{base}{short_suffix}"
+
+    async def _ensure_metadata_index(
+        self, conn: Any, table_name: str, qualified: str
+    ) -> None:
+        index_name = self._metadata_index_name(table_name)
+        # Safe: index/table identifiers are sanitized; CREATE INDEX does not
+        # support parameterized identifiers.
+        await conn.execute(  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+            f"CREATE INDEX IF NOT EXISTS {index_name} "
+            f"ON {qualified} USING GIN (metadata)"
         )
 
     def _create_index_sql(
@@ -563,12 +593,15 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             requested_options=params,
         )
 
-    async def _apply_hnsw_ef_search(self, conn: Any) -> None:
+    async def _apply_hnsw_ef_search(
+        self, conn: Any, ef_search: int | None = None
+    ) -> None:
         # SET is a utility statement (no bind parameters) and hnsw.ef_search is
         # per-connection; set it transaction-locally on the query's connection.
+        effective = self._settings.hnsw_ef_search if ef_search is None else ef_search
         await conn.fetchval(
             "SELECT set_config('hnsw.ef_search', $1, true)",
-            str(self._settings.hnsw_ef_search),
+            str(effective),
         )
 
     async def delete_collection(self, name: str, **_: Any) -> bool:
@@ -649,7 +682,7 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             "port": self._settings.port,
             "user": self._settings.user,
             "database": self._settings.database,
-            "min_size": 1,
+            "min_size": self._settings.min_connections,
             "max_size": self._settings.max_connections,
         }
         if self._settings.password:
@@ -785,29 +818,54 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
         asyncpg returns JSONB columns as ``str`` by default. The test fixtures
         (and any caller that wires its own connection) may already have
         registered a JSONB codec, so we accept both shapes plus ``None`` and
-        return an empty dict for missing values. ``VectorSearchResult.metadata``
-        and ``VectorDocument.metadata`` are typed as ``dict`` and Pydantic
-        rejects a raw JSON string — this helper is the single chokepoint.
+        return an empty dict for missing, malformed, or non-object values.
+        ``VectorSearchResult.metadata`` and ``VectorDocument.metadata`` are
+        typed as ``dict`` and Pydantic rejects a raw JSON string — this helper
+        is the single chokepoint.
         """
         if value is None:
             return {}
         if isinstance(value, dict):
             return value
-        return json.loads(value)
+        if isinstance(value, str):
+            if not value:
+                return {}
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                return {}
+        return value if isinstance(value, dict) else {}
 
     @staticmethod
     def _decode_vector(value: Any) -> list[float]:
         """Normalize a pgvector value (Vector/HalfVector/ndarray/list) to floats."""
         if value is None:
             return []
-        if hasattr(value, "tolist"):
+        if hasattr(value, "to_list"):
+            value = value.to_list()
+        elif hasattr(value, "tolist"):
             value = value.tolist()
         return [float(item) for item in value]
+
+    @staticmethod
+    def _coerce_document(
+        document: VectorDocument | dict[str, Any],
+    ) -> tuple[str, list[float], dict[str, Any]]:
+        if isinstance(document, dict):
+            doc_id = document.get("id") or str(uuid4())
+            vector = document.get("vector", document.get("embedding"))
+            metadata = document.get("metadata") or {}
+            return str(doc_id), list(vector), metadata
+        return (
+            document.id or str(uuid4()),
+            document.vector,
+            document.metadata,
+        )
 
     async def _write_documents(
         self,
         collection: str,
-        documents: list[VectorDocument],
+        documents: Sequence[VectorDocument | dict[str, Any]],
         *,
         upsert: bool,
     ) -> list[str]:
@@ -818,20 +876,25 @@ class PgvectorAdapter(VectorBase[PgvectorSettings]):
             VALUES ($1, $2::{vector_type}, $3::jsonb)
             """
         if upsert:
-            statement += "ON CONFLICT (id) DO UPDATE SET embedding = EXCLUDED.embedding, metadata = EXCLUDED.metadata "
+            statement += (
+                "ON CONFLICT (id) DO UPDATE SET "
+                "embedding = EXCLUDED.embedding, "
+                "metadata = EXCLUDED.metadata, "
+                "updated_at = NOW() "
+            )
         else:
             statement += "ON CONFLICT (id) DO NOTHING "
         statement += "RETURNING id"
 
         inserted: list[str] = []
         async with self._connection() as conn:
-            for doc in documents:
-                doc_id = doc.id or str(uuid4())
+            for document in documents:
+                doc_id, vector, metadata = self._coerce_document(document)
                 record = await conn.fetchrow(
                     statement,
                     doc_id,
-                    doc.vector,
-                    json.dumps(doc.metadata),
+                    vector,
+                    json.dumps(metadata),
                 )
                 if record and record.get("id"):
                     inserted.append(record["id"])
