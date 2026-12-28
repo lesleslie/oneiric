@@ -770,7 +770,7 @@ class OneiricAdapterRegistry:
                 existing_metadata = (
                     existing.metadata if isinstance(existing.metadata, dict) else {}
                 )
-                merged_metadata = {**existing_metadata, **declared_metadata}
+                merged_metadata = existing_metadata | declared_metadata
                 if merged_metadata != existing.metadata:
                     existing.metadata = merged_metadata
                     changed = True

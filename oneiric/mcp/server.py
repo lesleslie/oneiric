@@ -153,11 +153,7 @@ def _report_namespace_allowed(
         return domain == "engine" and provider == key
     if caller_component == "akosha":
         return domain == "agent" and provider == "akosha"
-    return (
-        domain == "component"
-        and key == caller_component
-        and provider == caller_component
-    )
+    return domain == "component" and key == provider == caller_component
 
 
 class _ConfigLike(Protocol):

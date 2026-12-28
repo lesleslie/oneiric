@@ -252,7 +252,7 @@ class LLMSettings(BaseModel):
 
     def _chain_order(self) -> list[str]:
         """Order providers with ``default_provider`` at the head of the chain."""
-        order = list(self.fallback_chain)
+        order = self.fallback_chain.copy()
         default = self.default_provider
         if default and default in self.providers:
             order = [default, *(name for name in order if name != default)]

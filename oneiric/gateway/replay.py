@@ -166,7 +166,7 @@ def compare_responses(
 
     expected_headers = _response_headers(expected)
     actual_headers_lower = {
-        str(name).lower(): str(value) for name, value in actual_headers.items()
+        name.lower(): value for name, value in actual_headers.items()
     }
     expected_type = _content_type(expected_headers)
     actual_type = _content_type(actual_headers_lower)
@@ -215,7 +215,7 @@ def _is_credential_header(name: str) -> bool:
 def _replay_headers(captured: dict[str, Any], token: str | None) -> dict[str, str]:
     headers: dict[str, str] = {}
     for raw_name, raw_value in captured.items():
-        name = str(raw_name)
+        name = raw_name
         value = str(raw_value)
         lower = name.lower()
         if (
@@ -259,10 +259,9 @@ async def replay_corpus(
             content = (
                 request_body.encode("utf-8") if isinstance(request_body, str) else None
             )
+            raw_headers = exchange.get("request_headers")
             headers = _replay_headers(
-                exchange.get("request_headers")
-                if isinstance(exchange.get("request_headers"), dict)
-                else {},
+                raw_headers if isinstance(raw_headers, dict) else {},
                 token,
             )
             url = _target_url(

@@ -105,7 +105,7 @@ def builtin_catalog_entries() -> list[dict[str, Any]]:
 
         entry_metadata: dict[str, Any] = {
             "category": metadata.category,
-            "requires_secrets": bool(metadata.requires_secrets),
+            "requires_secrets": metadata.requires_secrets,
         }
         # Absent keys stay absent so a re-seed never overwrites a user
         # value with null.
@@ -124,7 +124,7 @@ def builtin_catalog_entries() -> list[dict[str, Any]]:
                 "provider": metadata.provider,
                 "version": metadata.version or "unknown",
                 "factory_path": factory_path,
-                "capabilities": list(metadata.capabilities),
+                "capabilities": metadata.capabilities.copy(),
                 "dependencies": [],
                 "metadata": entry_metadata,
             }
