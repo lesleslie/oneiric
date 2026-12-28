@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This is the canonical, tool-neutral instruction file for this repository. Claude Code loads `CLAUDE.md`, which is a pointer to this file; Claude Code-specific host notes are kept in the "Claude Code Host Notes" section below.
+This is the canonical, tool-neutral instruction file for this repository. Claude Code loads `AGENTS.md` directly; Claude Code-specific host notes are kept in the "Claude Code Host Notes" section below.
 
 ## Project Overview
 
@@ -641,7 +641,7 @@ When adding any new MCP tool to this repo:
 
 ## Claude Code Host Notes
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. The `CLAUDE.md` file at the repository root is a pointer to this file.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. Claude Code reads this file directly as `AGENTS.md`.
 
 For optimal development experience with this crackerjack-enabled project, use these specialized agents:
 
