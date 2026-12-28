@@ -3,7 +3,7 @@ title: Oneiric Topic Vocabulary
 status: active
 role: canonical
 topic: lifecycle
-last_reviewed: 2026-11-21
+last_reviewed: 2026-12-27
 ---
 
 # Topic Vocabulary v1
@@ -67,6 +67,7 @@ contribution workflow below.
 | `gitignore-conformance` | Conformance to the canonical Bodai gitignore policy across the fleet. |
 | `workflow-architecture` | Workflow phase design, checkpointing, and gate ordering. |
 | `cli-lifecycle` | CLI command surface lifecycle: subcommand structure, deprecation, and removal. |
+| `oneiric-import-cost` | Adapter packages resolving their re-exports lazily, and the import-cost budget that keeps Oneiric's import path cheap (ADR 0004). |
 
 ## Contribution Workflow
 

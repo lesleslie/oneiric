@@ -5,7 +5,7 @@ audience: oneiric maintainer
 created: 2026-11-08
 status: active
 role: implementation
-topic: testing
+topic: testing-infrastructure
 date: 2026-11-08
 last_reviewed: 2026-11-08
 superseded_by:
