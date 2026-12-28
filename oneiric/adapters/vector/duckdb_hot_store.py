@@ -55,6 +55,7 @@ from oneiric.adapters.vector.metrics import (
     record_metrics_substrate_insert,
     record_metrics_substrate_insert_failure,
 )
+from oneiric.observability.embedding_contract import FLEET_EMBEDDING_DIM
 
 logger = logging.getLogger(__name__)
 
@@ -362,9 +363,11 @@ DLQ_ROWS_INDEX = (
 )
 
 # Default embedding dimensionality when neither ``embedding_dim`` is passed
-# at ``__init__`` nor a registered embedding service is available. Matches
-# MiniLM-L6-v2's standard output dim — the most common cross-component choice.
-DEFAULT_EMBEDDING_DIM = 384
+# at ``__init__`` nor a registered embedding service is available. The
+# retired all-MiniLM-L6-v2 default (384) is gone; this follows the fleet
+# embedding contract (1024) so an unconfigured store still builds a schema
+# that matches what the fleet's embedding service emits.
+DEFAULT_EMBEDDING_DIM = FLEET_EMBEDDING_DIM
 
 
 def _to_naive_utc(dt: datetime) -> datetime:
@@ -696,9 +699,9 @@ class DuckdbHotStore:
             database_path: DuckDB database location. ``":memory:"`` for
                 ephemeral; file path for persisted dev/test.
             embedding_dim: Vector dimensionality. ``None`` resolves to
-                ``DEFAULT_EMBEDDING_DIM`` (384) at init time. Pin an
-                explicit ``int`` to ensure schema dim matches the
-                embedding service's output.
+                ``DEFAULT_EMBEDDING_DIM`` (the fleet width, 1024) at init
+                time. Pin an explicit ``int`` to ensure schema dim matches
+                the embedding service's output.
         """
         self.db_path = database_path
         self.conn: _SerializedConnection | None = None
