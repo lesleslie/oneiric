@@ -1019,7 +1019,7 @@ wheels = [
 
 [[package]]
 name = "crackerjack"
-version = "0.97.2"
+version = "0.97.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiofiles" },
@@ -1084,9 +1084,9 @@ dependencies = [
     { name = "watchdog" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cd/b9/193926a8866b96be4533ebc91a05b7ea2e74ad0a2278fd439611856b074c/crackerjack-0.97.2.tar.gz", hash = "sha256:894dc1706780a1eb1440aac0fbde5350674d30213d0b7e894da0631db1be3234", size = 3286863, upload-time = "2026-12-28T00:45:47.919Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/f7/28ca719ce7af65ed0c476c217ffb643b7b95d13bf2b938c574e0594a101e/crackerjack-0.97.3.tar.gz", hash = "sha256:330b8dcbfedcd40e839ad2efa745db91e04fe133e09740d30ae90a857d5c90e3", size = 3287405, upload-time = "2026-12-28T05:11:16.281Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/4f/1bf81e9c5c4ba9afaa6619c1ac7c13dc9cc467fc2526689f2590e34edd3e/crackerjack-0.97.2-py3-none-any.whl", hash = "sha256:1144aafe51ffea212c6cc842cf1620ce807120772f2ec457d239a0a873d0cf97", size = 1326482, upload-time = "2026-12-28T00:45:45.509Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/52/ebec1715015dfe50d2e6bbc5f875fc69770a85e505777ec9ed9114483e8a/crackerjack-0.97.3-py3-none-any.whl", hash = "sha256:c9b5fb8f98f0baa069c9d8fb21e962d20c2b47abdde04cbd600cbdd8fd329471", size = 1327022, upload-time = "2026-12-28T05:11:13.897Z" },
 ]
 
 [[package]]
@@ -2737,16 +2737,16 @@ wheels = [
 
 [[package]]
 name = "mdformat-frontmatter"
-version = "2.2.0"
+version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "mdformat" },
     { name = "mdit-py-plugins" },
     { name = "ruamel-yaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8d/dd/6e5d98bd900213b7f619c9df97abc05e9cd16232e9f7aef94d8032203de9/mdformat_frontmatter-2.2.0.tar.gz", hash = "sha256:5559bfeb187354ab1dfba81fb85af3f9dda44fd38a893a842761564b9394bb6a", size = 9447, upload-time = "2026-10-27T06:37:16.508Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/f8/a142b05032917f39c1aae3295404b0d58e2e4821e71b9e755035e1e58858/mdformat_frontmatter-2.3.0.tar.gz", hash = "sha256:bc0a1c5145a2c2902725e203be072a41cf099e2cf24341437009b17dffb89450", size = 10107, upload-time = "2026-12-21T05:29:16.868Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/40/06/0c90c4ec435c5f179fdafc265689868893707f4c7cea3aa687c8f92ae6e9/mdformat_frontmatter-2.2.0-py3-none-any.whl", hash = "sha256:3ec539929a9ee4937a14c9f5483b3af4145003f68da9db94fb883ad341b04ce8", size = 4939, upload-time = "2026-10-27T06:37:15.175Z" },
+    { url = "https://files.pythonhosted.org/packages/92/eb/31c67db56a4bc284b1bbfc94cd2e8cfca1e5c858c7c26ed63145d3e3d814/mdformat_frontmatter-2.3.0-py3-none-any.whl", hash = "sha256:e98bf07bccf3edf67317909dafb13103250dfe886d9cb32906cfe8011c2c9633", size = 5120, upload-time = "2026-12-21T05:29:15.786Z" },
 ]
 
 [[package]]
@@ -3296,7 +3296,7 @@ wheels = [
 
 [[package]]
 name = "oneiric"
-version = "0.42.3"
+version = "0.43.0"
 source = { editable = "." }
 dependencies = [
     { name = "aioboto3" },
