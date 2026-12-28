@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.43.0] - 2026-12-27
+
+### Added
+
+- gateway: OpenAI surface and semantic corpus replay
+- gateway: The Anthropic surface, including count_tokens
+- llm: Make default_provider the head of the provider chain
+- oneiric: Add pgvector parity for Mahavishnu promotion
+- oneiric: The gateway process serves both surfaces and reports health
+
+### Changed
+
+- Exec-index/plan16-task6-registry -> main
+- Exec-index/plan16-task7-report-identity -> main
+- Exec-index/plan16-task8-truthful-health -> main
+- Exec-index/plan16-task9-http-e2e -> main
+- Feat/plan16-task4-auth-cli -> main
+- Feat/plan16-task5-provider-wiring -> main
+- Fix/plan16-mcp-common-floor -> main
+- oneiric: Delete the retired bifrost LLM adapter
+
+### Fixed
+
+- Clear ty and refurb comprehensive-hook findings
+
+### Internal
+
+- deps: Require Crackerjack 0.97.1 and drop temporary aliases
+
 ## [0.42.3] - 2026-12-27
 
 ### Added
