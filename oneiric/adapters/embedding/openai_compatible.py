@@ -32,10 +32,13 @@ import numpy as np
 from pydantic import BaseModel, Field, SecretStr, model_validator
 
 type BaseUrlConvention = Literal["sdk", "bare_root"]
-type OpenAICompatibleBackend = Literal["openai_direct", "llama_cpp"]
+type OpenAICompatibleBackend = Literal["openai_direct", "voyage", "llama_cpp"]
 
 #: Default OpenAI-compatible SDK base URL (includes the API version).
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+#: Voyage AI's OpenAI-compatible embeddings root (includes the API version).
+DEFAULT_VOYAGE_BASE_URL = "https://api.voyageai.com/v1"
 
 
 def _requires_width_request(
@@ -102,6 +105,9 @@ class OpenAICompatibleLegConfig(BaseModel):
             ``/v1``; ``"bare_root"`` when the leg must append ``/v1``.
         encoding_format: Optional ``encoding_format`` request field; ``None``
             omits it (llama.cpp rejects unknown body fields).
+        has_models_endpoint: Whether the endpoint serves ``GET /models`` for
+            the cheap reachability probe. Voyage serves ``/embeddings`` only,
+            so its leg skips the models GET and probes with an embedding.
     """
 
     base_url: str = Field(min_length=1)
@@ -113,6 +119,7 @@ class OpenAICompatibleLegConfig(BaseModel):
     width_parameter: str | None = "dimensions"
     base_url_convention: BaseUrlConvention = "sdk"
     encoding_format: str | None = None
+    has_models_endpoint: bool = True
 
     @model_validator(mode="after")
     def _validate_width_capability(self) -> Self:
@@ -242,15 +249,21 @@ class OpenAICompatibleHTTPLeg:
         return headers or None
 
     async def probe(self) -> np.ndarray | None:
-        """GET models, then send one probe embedding; return its vector."""
+        """Probe the endpoint; return one probe vector, or ``None``.
+
+        Endpoints that serve ``/models`` get the cheap GET first (existing
+        behaviour). Endpoints that do not get the probe embedding directly --
+        the embedding request is the only reachability signal they offer.
+        """
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
-                resp = await client.get(
-                    self._config.models_url(),
-                    headers=self._headers(),
-                )
-                if resp.status_code != 200:
-                    return None
+                if self._config.has_models_endpoint:
+                    resp = await client.get(
+                        self._config.models_url(),
+                        headers=self._headers(),
+                    )
+                    if resp.status_code != 200:
+                        return None
                 return await post_embedding_probe(
                     client,
                     self._config.embeddings_url(),

@@ -6,8 +6,9 @@ chain of HTTP backends at ``initialize()`` time and selects the first
 responder:
 
     1. OpenAI direct         fleet index        https://api.openai.com/v1
-    2. llama.cpp server      local              http://localhost:8081
-    3. MiniMax (ZhipuAI)     cloud              https://api.minimax.chat/v1
+    2. Voyage AI             cloud             https://api.voyageai.com/v1
+    3. llama.cpp server      local              http://localhost:8081
+    4. MiniMax (ZhipuAI)     cloud              https://api.minimax.chat/v1
 
 Every leg is an OpenAI-compatible semantic embedding endpoint. There is
 no offline embedding leg and no mock fallback: a different model is a
@@ -137,7 +138,7 @@ class EmbeddingService:
 
         Order:
 
-            openai_direct → llama_cpp → minimax
+            openai_direct → voyage → llama_cpp → minimax
 
         If every probe fails (or raises), the chain does not fall back to a
         mock or offline vector space. It raises ``LifecycleError`` and the
@@ -176,6 +177,7 @@ class EmbeddingService:
         """Probe order for ``initialize``: full chain or the selected leg."""
         legs: tuple[tuple[str, Callable[[], Awaitable[bool]]], ...] = (
             ("openai_direct", self._probe_openai),
+            ("voyage", self._probe_voyage),
             ("llama_cpp", self._probe_llama_cpp),
             ("minimax", self._probe_minimax),
         )
@@ -194,6 +196,23 @@ class EmbeddingService:
     def backend_name(self) -> str:
         """Name of the active backend (or ``"uninitialized"``)."""
         return self._backend
+
+    def model_name(self) -> str | None:
+        """Embedding model the active backend is configured to use.
+
+        The active backend fixes the vector space; stores stamp this model on
+        vectors they write and filter by it on search. ``None`` until a
+        backend has been selected.
+        """
+        if self._backend == "openai_direct":
+            return self._settings.openai_model
+        if self._backend == "voyage":
+            return self._settings.voyage_model
+        if self._backend == "llama_cpp":
+            return self._settings.llama_cpp_model
+        if self._backend == "minimax":
+            return self._settings.minimax_model
+        return None
 
     def dimension(self) -> int | None:
         """Embedding vector dimension of the active backend, if known."""
@@ -251,6 +270,8 @@ class EmbeddingService:
     async def _encode_chunk(self, texts: list[str]) -> list[np.ndarray]:
         if self._backend == "openai_direct":
             return await self._encode_openai(texts)
+        if self._backend == "voyage":
+            return await self._encode_voyage(texts)
         if self._backend == "llama_cpp":
             return await self._encode_llama_cpp(texts)
         if self._backend == "minimax":
@@ -365,6 +386,21 @@ class EmbeddingService:
             timeout=self._settings.llama_cpp_timeout_seconds,
         )
 
+    def _voyage_leg(self) -> OpenAICompatibleHTTPLeg:
+        return OpenAICompatibleHTTPLeg(
+            self._settings.voyage_leg_config(),
+            timeout=self._settings.voyage_timeout_seconds,
+        )
+
+    async def _probe_voyage(self) -> bool:
+        if not self._settings.voyage_enabled or not self._settings.voyage_api_key:
+            return False
+        probe_vec = await self._voyage_leg().probe()
+        if probe_vec is None:
+            return False
+        self._backend_dim = int(probe_vec.shape[0])
+        return True
+
     async def _probe_llama_cpp(self) -> bool:
         if not self._settings.llama_cpp_enabled:
             return False
@@ -455,6 +491,11 @@ class EmbeddingService:
 
     async def _encode_llama_cpp(self, texts: list[str]) -> list[np.ndarray]:
         return await self._llama_cpp_leg().encode(texts)
+
+    async def _encode_voyage(self, texts: list[str]) -> list[np.ndarray]:
+        if not self._settings.voyage_api_key:
+            raise RuntimeError("voyage backend selected without an API key")
+        return await self._voyage_leg().encode(texts)
 
     async def _encode_minimax(self, texts: list[str]) -> list[np.ndarray]:
         url = f"{self._settings.minimax_base_url.rstrip('/')}/embeddings"

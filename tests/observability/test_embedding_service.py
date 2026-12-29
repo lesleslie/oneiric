@@ -474,6 +474,48 @@ async def test_encode_minimax_sends_auth_and_group(monkeypatch) -> None:
     assert results[1].shape == (3,)
 
 
+async def test_probe_voyage_without_api_key_returns_false() -> None:
+    svc = EmbeddingService(settings=EmbeddingSettings(voyage_api_key=None))
+    assert await svc._probe_voyage() is False
+
+
+async def test_voyage_probe_and_encode_skip_models_endpoint(monkeypatch) -> None:
+    """Voyage has no /models: probe and encode both go straight to /embeddings."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.url.path == "/v1/embeddings"
+        assert request.headers.get("Authorization") == "Bearer pa-test"
+        import json as _json
+
+        body = _json.loads(request.content)
+        assert body["model"] == "voyage-4"
+        assert set(body) == {"model", "input"}
+        if body["input"] == ["probe"]:
+            return httpx.Response(200, content=b'{"data": [{"embedding": [0.1, 0.2]}]}')
+        assert body["input"] == ["hello"]
+        return httpx.Response(200, content=b'{"data": [{"embedding": [3.0, 4.0]}]}')
+
+    _install_mock_client(monkeypatch, handler)
+    svc = EmbeddingService(
+        settings=EmbeddingSettings(backend="voyage", voyage_api_key="pa-test")
+    )
+
+    await svc.initialize()
+
+    assert svc.backend_name() == "voyage"
+    assert svc.model_name() == "voyage-4"
+    assert svc.dimension() == 2
+    vector = await svc.encode("hello")
+    assert np.allclose(vector, np.array([0.6, 0.8], dtype=np.float32))
+    assert [request.method for request in requests] == ["POST", "POST"]
+
+
+def test_model_name_is_none_until_a_backend_is_selected() -> None:
+    assert EmbeddingService().model_name() is None
+
+
 async def test_encode_unknown_backend_raises() -> None:
     """An unexpected backend name fails loudly instead of returning a mock vector."""
     svc = EmbeddingService()
