@@ -6,7 +6,7 @@ URL/model/timeout fields needed for its probe and encode call. Setting
 ``backend`` restricts the chain to that single leg.
 
 The chain holds semantic legs only (``openai_direct``, ``voyage``,
-``llama_cpp``, ``minimax``). There is no offline model2vec leg and no mock
+``llama_cpp``). There is no offline model2vec leg and no mock
 fallback: when no leg answers, ``EmbeddingService.initialize()`` raises
 rather than landing on a vector space that means nothing.
 
@@ -96,12 +96,6 @@ class EmbeddingSettings(BaseSettings):
             ``output_dimension`` to truncate below its native width.
         voyage_width_parameter: Request field that selects the Voyage output
             width (``output_dimension``).
-        minimax_enabled: Whether to probe MiniMax (api.minimax.chat).
-        minimax_api_key: Bearer token (usually ``${MINIMAX_API_KEY}``).
-        minimax_group_id: Group ID query param (usually ``${MINIMAX_GROUP_ID}``).
-        minimax_base_url: MiniMax HTTP root (default ``https://api.minimax.chat/v1``).
-        minimax_model: MiniMax embedding model (default ``embo-01``).
-        minimax_timeout_seconds: Probe + encode timeout.
     """
 
     model_config = SettingsConfigDict(
@@ -163,14 +157,6 @@ class EmbeddingSettings(BaseSettings):
     voyage_native_width: int | None = 1024
     voyage_supports_server_truncation: bool = True
     voyage_width_parameter: str | None = "output_dimension"
-
-    # MiniMax / ZhipuAI (cloud)
-    minimax_enabled: bool = True
-    minimax_api_key: str | None = None
-    minimax_group_id: str | None = None
-    minimax_base_url: str = "https://api.minimax.chat/v1"
-    minimax_model: str = "embo-01"
-    minimax_timeout_seconds: float = Field(default=30, gt=0, le=300)
 
     @model_validator(mode="after")
     def _require_fleet_width(self) -> Self:
@@ -307,11 +293,6 @@ class EmbeddingSettings(BaseSettings):
             overrides["llama_cpp_timeout_seconds"] = timeout
             if endpoint is not None:
                 overrides["llama_cpp_base_url"] = endpoint
-        elif backend == "minimax":
-            overrides["minimax_model"] = model
-            overrides["minimax_timeout_seconds"] = timeout
-            if endpoint is not None:
-                overrides["minimax_base_url"] = endpoint
         elif backend == "voyage":
             overrides["voyage_model"] = model
             overrides["voyage_timeout_seconds"] = timeout

@@ -8,7 +8,6 @@ responder:
     1. OpenAI direct         fleet index        https://api.openai.com/v1
     2. Voyage AI             cloud             https://api.voyageai.com/v1
     3. llama.cpp server      local              http://localhost:8081
-    4. MiniMax (ZhipuAI)     cloud              https://api.minimax.chat/v1
 
 Every leg is an OpenAI-compatible semantic embedding endpoint. There is
 no offline embedding leg and no mock fallback: a different model is a
@@ -16,9 +15,10 @@ different vector space, not a failover, and a deterministic mock vector
 is not semantic. When no leg answers, ``initialize()`` raises
 ``LifecycleError`` and the service stays uninitialised.
 
-Each leg's probe is a fast GET to ``/v1/models`` (or equivalent). The
-selected backend is cached for the lifetime of the service. ``encode``
-and ``encode_batch`` delegate to the active backend.
+Each leg's probe is a fast GET to ``/v1/models`` or, where the vendor has
+no models route, a tiny POST to the embeddings endpoint. The selected
+backend is cached for the lifetime of the service. ``encode`` and
+``encode_batch`` delegate to the active backend.
 
 ``FLEET_EMBEDDING_MODEL`` / ``FLEET_EMBEDDING_DIM`` / ``FLEET_EMBEDDING_SPACE``
 are re-exported here from ``embedding_contract`` for consumers that adopt the
@@ -138,7 +138,7 @@ class EmbeddingService:
 
         Order:
 
-            openai_direct → voyage → llama_cpp → minimax
+            openai_direct → voyage → llama_cpp
 
         If every probe fails (or raises), the chain does not fall back to a
         mock or offline vector space. It raises ``LifecycleError`` and the
@@ -179,7 +179,6 @@ class EmbeddingService:
             ("openai_direct", self._probe_openai),
             ("voyage", self._probe_voyage),
             ("llama_cpp", self._probe_llama_cpp),
-            ("minimax", self._probe_minimax),
         )
         selected = self._settings.backend
         if selected is None:
@@ -210,8 +209,6 @@ class EmbeddingService:
             return self._settings.voyage_model
         if self._backend == "llama_cpp":
             return self._settings.llama_cpp_model
-        if self._backend == "minimax":
-            return self._settings.minimax_model
         return None
 
     def dimension(self) -> int | None:
@@ -274,8 +271,6 @@ class EmbeddingService:
             return await self._encode_voyage(texts)
         if self._backend == "llama_cpp":
             return await self._encode_llama_cpp(texts)
-        if self._backend == "minimax":
-            return await self._encode_minimax(texts)
         raise RuntimeError(f"Unknown embedding backend {self._backend!r}")
 
     def _normalize_vector(self, vector: np.ndarray) -> np.ndarray:
@@ -410,44 +405,6 @@ class EmbeddingService:
         self._backend_dim = int(probe_vec.shape[0])
         return True
 
-    async def _probe_minimax(self) -> bool:
-        if (
-            not self._settings.minimax_enabled
-            or not self._settings.minimax_api_key
-            or not self._settings.minimax_group_id
-        ):
-            return False
-        url = f"{self._settings.minimax_base_url.rstrip('/')}/embeddings"
-        try:
-            async with httpx.AsyncClient(
-                timeout=self._settings.minimax_timeout_seconds
-            ) as client:
-                resp = await client.post(
-                    url,
-                    params={"GroupId": self._settings.minimax_group_id},
-                    headers={
-                        "Authorization": f"Bearer {self._settings.minimax_api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": self._settings.minimax_model,
-                        "type": "query",
-                        "texts": ["probe"],
-                    },
-                )
-                if resp.status_code == 200:
-                    body = resp.json()
-                    if (
-                        body.get("base_resp", {}).get("status_code") == 0
-                        and "vectors" in body
-                        and body["vectors"]
-                    ):
-                        self._backend_dim = len(body["vectors"][0])
-                        return True
-        except httpx.HTTPError:
-            return False
-        return False
-
     async def _probe_encode_via(
         self,
         client: httpx.AsyncClient,
@@ -496,25 +453,3 @@ class EmbeddingService:
         if not self._settings.voyage_api_key:
             raise RuntimeError("voyage backend selected without an API key")
         return await self._voyage_leg().encode(texts)
-
-    async def _encode_minimax(self, texts: list[str]) -> list[np.ndarray]:
-        url = f"{self._settings.minimax_base_url.rstrip('/')}/embeddings"
-        async with httpx.AsyncClient(
-            timeout=self._settings.minimax_timeout_seconds
-        ) as client:
-            resp = await client.post(
-                url,
-                params={"GroupId": self._settings.minimax_group_id or ""},
-                headers={
-                    "Authorization": f"Bearer {self._settings.minimax_api_key or ''}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": self._settings.minimax_model,
-                    "type": "db",
-                    "texts": texts,
-                },
-            )
-            resp.raise_for_status()
-            body = resp.json()
-            return [np.asarray(vec, dtype=np.float32) for vec in body["vectors"]]

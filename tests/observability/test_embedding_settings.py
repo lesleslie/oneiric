@@ -169,21 +169,6 @@ def test_from_substrate_maps_openai_direct_knobs() -> None:
     assert settings.openai_timeout_seconds == 45.0
 
 
-def test_from_substrate_maps_minimax_knobs() -> None:
-    minimax = EmbeddingSettings.from_substrate(
-        SubstrateSettings(
-            embedding__backend="minimax",
-            embedding__model="embo-01",
-            embedding__endpoint_url="https://api.minimax.chat/v1",
-            embedding__timeout_seconds=20.0,
-        )
-    )
-    assert minimax.backend == "minimax"
-    assert minimax.minimax_model == "embo-01"
-    assert minimax.minimax_base_url == "https://api.minimax.chat/v1"
-    assert minimax.minimax_timeout_seconds == 20.0
-
-
 def test_from_substrate_maps_voyage_knobs() -> None:
     voyage = EmbeddingSettings.from_substrate(
         SubstrateSettings(
@@ -340,7 +325,6 @@ async def test_backend_selection_probes_only_selected_leg(
         settings=EmbeddingSettings(
             backend="llama_cpp",
             openai_api_key="sk-test",
-            minimax_enabled=False,
         )
     )
     await service.initialize()
@@ -358,12 +342,12 @@ async def test_selected_backend_failure_does_not_probe_other_legs(
         calls.append("llama_cpp")
         return False
 
-    async def minimax_probe(self) -> bool:
-        calls.append("minimax")
+    async def voyage_probe(self) -> bool:
+        calls.append("voyage")
         return True
 
     monkeypatch.setattr(EmbeddingService, "_probe_llama_cpp", llama_probe)
-    monkeypatch.setattr(EmbeddingService, "_probe_minimax", minimax_probe)
+    monkeypatch.setattr(EmbeddingService, "_probe_voyage", voyage_probe)
 
     service = EmbeddingService(settings=EmbeddingSettings(backend="llama_cpp"))
     with pytest.raises(LifecycleError, match="No semantic embedding backend"):
@@ -379,7 +363,6 @@ def test_probe_order_contains_only_semantic_legs() -> None:
         "openai_direct",
         "voyage",
         "llama_cpp",
-        "minimax",
     ]
 
 
@@ -400,7 +383,6 @@ async def test_llama_cpp_leg_sends_bearer_auth_when_configured(
         settings=EmbeddingSettings(
             backend="llama_cpp",
             llama_cpp_api_key="local-key",
-            minimax_enabled=False,
         )
     )
     await service.initialize()
