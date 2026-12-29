@@ -184,6 +184,60 @@ def test_from_substrate_maps_minimax_knobs() -> None:
     assert minimax.minimax_timeout_seconds == 20.0
 
 
+def test_from_substrate_maps_voyage_knobs() -> None:
+    voyage = EmbeddingSettings.from_substrate(
+        SubstrateSettings(
+            embedding__backend="voyage",
+            embedding__model="voyage-4-lite",
+            embedding__endpoint_url="https://api.voyageai.com/v1",
+            embedding__timeout_seconds=25.0,
+        )
+    )
+    assert voyage.backend == "voyage"
+    assert voyage.voyage_model == "voyage-4-lite"
+    assert voyage.voyage_base_url == "https://api.voyageai.com/v1"
+    assert voyage.voyage_timeout_seconds == 25.0
+
+
+def test_voyage_leg_config_uses_output_dimension_and_skips_models_probe() -> None:
+    settings = EmbeddingSettings(voyage_api_key="pa-test", voyage_model="voyage-4")
+
+    config = settings.voyage_leg_config()
+
+    assert config.base_url == "https://api.voyageai.com/v1"
+    assert config.base_url_convention == "sdk"
+    assert config.model == "voyage-4"
+    assert config.dimensions == FLEET_EMBEDDING_DIM
+    assert config.native_width == 1024
+    assert config.width_parameter == "output_dimension"
+    assert config.has_models_endpoint is False
+    assert config.api_key is not None
+    assert config.api_key.get_secret_value() == "pa-test"
+    assert config.embeddings_url() == "https://api.voyageai.com/v1/embeddings"
+    # Target matches the declared native width, so the width field is omitted.
+    assert config.request_body(["a"]) == {"model": "voyage-4", "input": ["a"]}
+
+
+def test_voyage_settings_read_flat_and_nested_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(f"{_ENV_PREFIX}VOYAGE_API_KEY", "pa-env")
+    monkeypatch.setenv(f"{_ENV_PREFIX}VOYAGE__MODEL", "voyage-4-large")
+    monkeypatch.setenv(f"{_ENV_PREFIX}VOYAGE__NATIVE_WIDTH", "1024")
+
+    settings = EmbeddingSettings.from_env()
+
+    assert settings.voyage_api_key == "pa-env"
+    assert settings.voyage_model == "voyage-4-large"
+    assert settings.voyage_native_width == 1024
+
+
+def test_voyage_backend_is_selectable() -> None:
+    settings = EmbeddingSettings(backend="voyage")
+    assert settings.backend == "voyage"
+    assert SubstrateSettings(embedding__backend="voyage").embedding__backend == "voyage"
+
+
 def test_removed_legs_are_not_selectable() -> None:
     """model2vec and mock left the chain; neither settings surface accepts them."""
     for removed in ("model2vec", "mock"):
@@ -323,6 +377,7 @@ def test_probe_order_contains_only_semantic_legs() -> None:
     service = EmbeddingService()
     assert [name for name, _ in service._probe_order()] == [
         "openai_direct",
+        "voyage",
         "llama_cpp",
         "minimax",
     ]

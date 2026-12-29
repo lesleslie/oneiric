@@ -269,6 +269,41 @@ async def test_http_leg_probe_returns_none_when_models_probe_fails(
     assert await OpenAICompatibleHTTPLeg(config, timeout=5.0).probe() is None
 
 
+async def test_http_leg_probe_skips_models_endpoint_when_endpoint_lacks_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Voyage has no /models route: the leg probes with the embedding request."""
+
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.url.path == "/v1/embeddings"
+        assert request.headers.get("Authorization") == "Bearer pa-test"
+        body = json.loads(request.content)
+        assert body == {"model": "voyage-4", "input": ["probe"]}
+        return httpx.Response(
+            200, content=b'{"data": [{"embedding": [0.1, 0.2, 0.3]}]}'
+        )
+
+    _install_mock_client(monkeypatch, handler)
+    config = _config(
+        base_url="https://api.voyageai.com/v1",
+        model="voyage-4",
+        dimensions=1024,
+        native_width=1024,
+        width_parameter="output_dimension",
+        api_key=SecretStr("pa-test"),
+        has_models_endpoint=False,
+    )
+
+    vector = await OpenAICompatibleHTTPLeg(config, timeout=5.0).probe()
+
+    assert isinstance(vector, np.ndarray)
+    assert vector.shape == (3,)
+    assert [request.method for request in requests] == ["POST"]
+
+
 async def test_http_leg_probe_returns_none_on_transport_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

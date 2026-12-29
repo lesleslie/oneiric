@@ -5,10 +5,10 @@ Defines the per-backend config that ``EmbeddingService`` reads at
 URL/model/timeout fields needed for its probe and encode call. Setting
 ``backend`` restricts the chain to that single leg.
 
-The chain holds semantic legs only (``openai_direct``, ``llama_cpp``,
-``minimax``). There is no offline model2vec leg and no mock fallback: when
-no leg answers, ``EmbeddingService.initialize()`` raises rather than
-landing on a vector space that means nothing.
+The chain holds semantic legs only (``openai_direct``, ``voyage``,
+``llama_cpp``, ``minimax``). There is no offline model2vec leg and no mock
+fallback: when no leg answers, ``EmbeddingService.initialize()`` raises
+rather than landing on a vector space that means nothing.
 
 The configured ``dimension`` is cross-checked against the fleet embedding
 width at construction time: a settings object carrying any other width is
@@ -32,6 +32,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from oneiric.adapters.embedding.openai_compatible import (
     DEFAULT_OPENAI_BASE_URL,
+    DEFAULT_VOYAGE_BASE_URL,
     OpenAICompatibleBackend,
     OpenAICompatibleLegConfig,
 )
@@ -82,6 +83,19 @@ class EmbeddingSettings(BaseSettings):
             (per-vendor: ``dimensions``, ``output_dimension``,
             ``output_dimensionality``); ``None`` means the endpoint cannot set
             the width.
+        voyage_enabled: Whether to probe Voyage AI (api.voyageai.com).
+        voyage_api_key: Voyage API key. Absent → the leg is skipped.
+        voyage_base_url: Voyage API root (includes ``/v1``).
+        voyage_model: Voyage embedding model (default ``voyage-4``, 1024-dim
+            default).
+        voyage_timeout_seconds: Probe + encode timeout.
+        voyage_native_width: Declared native output width of the configured
+            Voyage model. ``None`` means unknown, so the target width is
+            requested through ``voyage_width_parameter``.
+        voyage_supports_server_truncation: Whether Voyage accepts
+            ``output_dimension`` to truncate below its native width.
+        voyage_width_parameter: Request field that selects the Voyage output
+            width (``output_dimension``).
         minimax_enabled: Whether to probe MiniMax (api.minimax.chat).
         minimax_api_key: Bearer token (usually ``${MINIMAX_API_KEY}``).
         minimax_group_id: Group ID query param (usually ``${MINIMAX_GROUP_ID}``).
@@ -139,6 +153,16 @@ class EmbeddingSettings(BaseSettings):
     openai_native_width: int | None = None
     openai_supports_server_truncation: bool = True
     openai_width_parameter: str | None = "dimensions"
+
+    # Voyage AI (cloud; OpenAI-compatible JSON, own width field, no /models)
+    voyage_enabled: bool = True
+    voyage_api_key: str | None = None
+    voyage_base_url: str = DEFAULT_VOYAGE_BASE_URL
+    voyage_model: str = "voyage-4"
+    voyage_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    voyage_native_width: int | None = 1024
+    voyage_supports_server_truncation: bool = True
+    voyage_width_parameter: str | None = "output_dimension"
 
     # MiniMax / ZhipuAI (cloud)
     minimax_enabled: bool = True
@@ -204,6 +228,28 @@ class EmbeddingSettings(BaseSettings):
             f"backend {backend!r} is not an OpenAI-compatible embedding leg"
         )
 
+    def voyage_leg_config(self) -> OpenAICompatibleLegConfig:
+        """Build the Voyage AI leg config.
+
+        Voyage serves an OpenAI-shaped embeddings endpoint at
+        ``https://api.voyageai.com/v1/embeddings`` and authenticates with a
+        Bearer key, but has no ``/models`` route and selects output width with
+        ``output_dimension``. The default 1024 target equals the native width
+        of the Voyage 4 models, so the width field is omitted until a
+        deployment asks for another width.
+        """
+        return OpenAICompatibleLegConfig(
+            base_url=self.voyage_base_url,
+            model=self.voyage_model,
+            dimensions=self.dimension,
+            api_key=(SecretStr(self.voyage_api_key) if self.voyage_api_key else None),
+            native_width=self.voyage_native_width,
+            supports_server_truncation=self.voyage_supports_server_truncation,
+            width_parameter=self.voyage_width_parameter,
+            base_url_convention="sdk",
+            has_models_endpoint=False,
+        )
+
     @classmethod
     def from_env(cls) -> Self:
         """Build chain settings from ``ONEIRIC__EMBEDDINGS__*`` env vars.
@@ -266,4 +312,9 @@ class EmbeddingSettings(BaseSettings):
             overrides["minimax_timeout_seconds"] = timeout
             if endpoint is not None:
                 overrides["minimax_base_url"] = endpoint
+        elif backend == "voyage":
+            overrides["voyage_model"] = model
+            overrides["voyage_timeout_seconds"] = timeout
+            if endpoint is not None:
+                overrides["voyage_base_url"] = endpoint
         return cls(**overrides)

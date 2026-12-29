@@ -20,6 +20,7 @@ from typing import Literal
 #: vector is not semantic.
 type EmbeddingBackend = Literal[
     "openai_direct",
+    "voyage",
     "llama_cpp",
     "minimax",
 ]
