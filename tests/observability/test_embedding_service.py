@@ -252,110 +252,6 @@ async def test_probe_llama_cpp_transport_error(monkeypatch) -> None:
 
 
 # ---------------------------------------------------------------------------
-# _probe_minimax
-# ---------------------------------------------------------------------------
-
-
-async def test_probe_minimax_missing_api_key_returns_false() -> None:
-    """MiniMax probe requires both api_key AND group_id; missing either → False."""
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(minimax_api_key=None, minimax_group_id=None)
-    )
-    assert await svc._probe_minimax() is False
-
-
-async def test_probe_minimax_missing_group_id_returns_false() -> None:
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(minimax_api_key="key", minimax_group_id=None)
-    )
-    assert await svc._probe_minimax() is False
-
-
-async def test_probe_minimax_disabled_returns_false() -> None:
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(
-            minimax_enabled=False, minimax_api_key="key", minimax_group_id="group"
-        )
-    )
-    assert await svc._probe_minimax() is False
-
-
-async def test_probe_minimax_success_sets_backend_dim(monkeypatch) -> None:
-    """MiniMax returns base_resp.status_code=0 + non-empty vectors → success."""
-
-    captured: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured.append(request)
-        assert request.method == "POST"
-        assert request.url.params.get("GroupId") == "test-group"
-        assert request.headers.get("Authorization") == "Bearer test-key"
-        return httpx.Response(
-            200,
-            content=b'{"base_resp": {"status_code": 0}, "vectors": [[0.5, 0.6, 0.7, 0.8]]}',
-        )
-
-    _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(
-            minimax_api_key="test-key", minimax_group_id="test-group"
-        )
-    )
-    assert await svc._probe_minimax() is True
-    assert svc._backend_dim == 4
-    assert len(captured) == 1
-
-
-async def test_probe_minimax_non_zero_status_code(monkeypatch) -> None:
-    """API responds 200 but base_resp.status_code != 0 → probe fails."""
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            content=b'{"base_resp": {"status_code": 401, "msg": "auth failed"}, "vectors": []}',
-        )
-
-    _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(minimax_api_key="k", minimax_group_id="g")
-    )
-    assert await svc._probe_minimax() is False
-
-
-async def test_probe_minimax_missing_vectors(monkeypatch) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b'{"base_resp": {"status_code": 0}}')
-
-    _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(minimax_api_key="k", minimax_group_id="g")
-    )
-    assert await svc._probe_minimax() is False
-
-
-async def test_probe_minimax_http_4xx(monkeypatch) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, content=b'{"error": "unauthorized"}')
-
-    _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(minimax_api_key="k", minimax_group_id="g")
-    )
-    assert await svc._probe_minimax() is False
-
-
-async def test_probe_minimax_transport_error(monkeypatch) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("network down")
-
-    _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(minimax_api_key="k", minimax_group_id="g")
-    )
-    assert await svc._probe_minimax() is False
-
-
-# ---------------------------------------------------------------------------
 # _probe_encode_via
 # ---------------------------------------------------------------------------
 
@@ -424,7 +320,7 @@ async def test_probe_encode_via_missing_embedding_key_returns_none(monkeypatch) 
 
 
 # ---------------------------------------------------------------------------
-# _encode_llama_cpp / _encode_minimax / unknown backend
+# _encode_llama_cpp / unknown backend
 # ---------------------------------------------------------------------------
 
 
@@ -450,28 +346,6 @@ async def test_encode_llama_cpp_returns_parsed_embeddings(monkeypatch) -> None:
     assert results[0].shape == (2,)
     assert results[1].shape == (2,)
     assert len(captured) == 1
-
-
-async def test_encode_minimax_sends_auth_and_group(monkeypatch) -> None:
-    captured: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured.append(request)
-        assert request.url.params.get("GroupId") == "gid"
-        assert request.headers.get("Authorization") == "Bearer mkey"
-        return httpx.Response(
-            200,
-            content=b'{"vectors": [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]}',
-        )
-
-    _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(
-        settings=EmbeddingSettings(minimax_api_key="mkey", minimax_group_id="gid")
-    )
-    results = await svc._encode_minimax(["t1", "t2"])
-    assert len(results) == 2
-    assert results[0].shape == (3,)
-    assert results[1].shape == (3,)
 
 
 async def test_probe_voyage_without_api_key_returns_false() -> None:
@@ -542,7 +416,6 @@ async def test_initialize_raises_when_all_probes_fail(
     svc = EmbeddingService(
         settings=EmbeddingSettings(
             llama_cpp_enabled=True,
-            minimax_enabled=False,  # skip so we don't need api_key/group_id
         )
     )
     with pytest.raises(RuntimeError, match="No semantic embedding backend"):
@@ -564,7 +437,7 @@ async def test_initialize_selects_llama_cpp_when_first_probe_succeeds(
         return httpx.Response(404)
 
     _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(settings=EmbeddingSettings(minimax_enabled=False))
+    svc = EmbeddingService(settings=EmbeddingSettings())
     await svc.initialize()
     assert svc.backend_name() == "llama_cpp"
     assert svc.is_available() is True
@@ -588,7 +461,7 @@ async def test_initialize_exception_in_probe_isolated_then_raises(
         _flaky_probe,
     )
 
-    svc = EmbeddingService(settings=EmbeddingSettings(minimax_enabled=False))
+    svc = EmbeddingService(settings=EmbeddingSettings())
     with pytest.raises(RuntimeError, match="No semantic embedding backend"):
         await svc.initialize()
     assert svc.backend_name() == "uninitialized"
@@ -621,7 +494,7 @@ async def test_encode_after_initialize_routes_to_selected_backend(monkeypatch) -
         return httpx.Response(404)
 
     _install_mock_client(monkeypatch, handler)
-    svc = EmbeddingService(settings=EmbeddingSettings(minimax_enabled=False))
+    svc = EmbeddingService(settings=EmbeddingSettings())
     await svc.initialize()
     assert svc.backend_name() == "llama_cpp"
 
@@ -656,7 +529,7 @@ async def test_embed_trace_propagates_encode_failure(monkeypatch) -> None:
         _broken_encode,
     )
 
-    svc = EmbeddingService(settings=EmbeddingSettings(minimax_enabled=False))
+    svc = EmbeddingService(settings=EmbeddingSettings())
     await svc.initialize()
     assert svc.backend_name() == "llama_cpp"
 
@@ -778,7 +651,6 @@ async def test_initialize_prefers_openai_direct_over_llama_cpp(monkeypatch) -> N
     svc = EmbeddingService(
         settings=EmbeddingSettings(
             openai_api_key="sk-test",
-            minimax_enabled=False,
         )
     )
     await svc.initialize()
@@ -832,7 +704,6 @@ async def test_initialize_raises_hard_when_no_leg_reachable(monkeypatch) -> None
         settings=EmbeddingSettings(
             openai_enabled=False,
             llama_cpp_enabled=True,
-            minimax_enabled=False,
         )
     )
     with pytest.raises(RuntimeError, match="No semantic embedding backend"):
