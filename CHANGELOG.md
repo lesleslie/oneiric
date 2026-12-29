@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.44.0] - 2026-12-28
+
+### Added
+
+- embeddings: Add Voyage AI embedding leg
+
+### Changed
+
+- embeddings: Drop MiniMax, order OpenAI -> Voyage -> llama.cpp
+- Feat/half-life-table-2026-12-28 -> main
+
+### Documentation
+
+- schema: Register oneiric-import-cost and reuse testing-infrastructure
+
+### Internal
+
+- instructions: Remove repository-level CLAUDE.md/QWEN.md files
+
 ## [0.43.1] - 2026-12-27
 
 ### Fixed

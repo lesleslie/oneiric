@@ -1,6 +1,6 @@
 # Plan Index
 
-_Regenerated 2026-12-28 by `crackerjack.tools.plan_index_sync` (phase)._
+_Regenerated 2026-12-29 by `crackerjack.tools.plan_index_sync` (phase)._
 
 ### Docs: adr
 
@@ -23,7 +23,7 @@ _Regenerated 2026-12-28 by `crackerjack.tools.plan_index_sync` (phase)._
 | [`docs/plans/2026-10-29-resolver-precedence-contract-and-empty-result-explanation.md`](2026-10-29-resolver-precedence-contract-and-empty-result-explanation.md) | 2026-10-29 | `partial` | `implementation` | `resolver` | Resolver Precedence Contract and Empty-Result Explanation — Implementation Plan |
 | [`docs/plans/2026-10-29-resolver-scope-deferrals-and-triggers.md`](2026-10-29-resolver-scope-deferrals-and-triggers.md) | 2026-10-29 | `active` | `implementation` | `resolver` | Resolver Scope Deferrals and Reopening Triggers — Implementation Plan |
 | [`docs/plans/2026-11-08-lavinmq-provider-pinning.md`](2026-11-08-lavinmq-provider-pinning.md) | 2026-11-08 | `active` | `implementation` | `adapter-registry` | Pin the queue provider so LavinMQ registration cannot silently repoint the bus |
-| [`docs/plans/2026-11-08-red-test-group-remediation.md`](2026-11-08-red-test-group-remediation.md) | 2026-11-08 | `active` | `implementation` | `testing` | Restore the two red test groups left by the 0.35.0 bump |
+| [`docs/plans/2026-11-08-red-test-group-remediation.md`](2026-11-08-red-test-group-remediation.md) | 2026-11-08 | `active` | `implementation` | `testing-infrastructure` | Restore the two red test groups left by the 0.35.0 bump |
 
 ### Docs: specs
 
