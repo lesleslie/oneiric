@@ -113,6 +113,26 @@ CALLER_DRIVEN_FEEDS: frozenset[str] = frozenset({"settings", "context", "progres
 # cannot widen that enum's wire contract.
 _IDLE_REASON_CODE = "no_producer_caller_driven"
 
+# Phase 4 of the fleet memory retrieval quality plan (REQ-FLEETMEM-004):
+# the /health feed reporting ToolAnnotations coverage on the served
+# tools/list, plus the dotted source string its entry names.
+_TOOL_ANNOTATIONS_FEED = "tool_annotations"
+_TOOL_ANNOTATIONS_SOURCE = (
+    "mcp_common.health.tool_annotations.collect_tool_annotations_health"
+)
+
+# Severity ordering for the Oneiric-side roll-up of the entry built by
+# mcp-common's single-feed helper. Mirrors
+# ``mcp_common.health.feed.StatusValue`` (HEALTHY < WARMING_UP < DEGRADED
+# < FAILED); an unknown status maps to DEGRADED so an unclassifiable feed
+# cannot hide behind a healthy aggregate.
+_STATUS_SEVERITY: dict[str, int] = {
+    "healthy": 0,
+    "warming_up": 1,
+    "degraded": 2,
+    "failed": 3,
+}
+
 
 def _canonical_payload_sha256(runtime_facts: dict[str, Any]) -> str:
     """Return the 12-hex canonical digest of a caller's ``runtime_facts``.
@@ -390,6 +410,108 @@ def _aggregate_health_status(
         checks[name] = _idle_feed_entry()
     body: HealthSnapshot = {**snapshot, "checks": checks}
     return http_code, body
+
+
+async def _tool_annotations_check(mcp: FastMCP) -> dict[str, Any]:
+    """Return the ``tool_annotations`` /health entry for *mcp*.
+
+    Phase 4 of the fleet memory retrieval quality plan (REQ-FLEETMEM-004):
+    every served tool should carry the four ``ToolAnnotations`` hints.
+    ``collect_tool_annotations_health`` measures the server's
+    ``tools/list`` (so mcp-common's ``ToolAnnotationsTransform`` has
+    applied) and increments the ``mcp_common.tool.annotation_missing``
+    counter on the private health registry with ``repo="oneiric"``.
+
+    A measurement failure must not break ``/health``: it records a
+    degraded entry with a reason code instead of raising.
+    """
+    from mcp_common.health.tool_annotations import (
+        collect_tool_annotations_health,
+    )
+
+    try:
+        entry = await collect_tool_annotations_health(
+            mcp,
+            registry=_health_metrics_registry,
+            repo="oneiric",
+        )
+    except Exception as exc:  # noqa: BLE001 — health_probe: a measurement failure degrades the entry instead of breaking /health
+        _oneiric_get_logger("oneiric.mcp.health.tool_annotations").warning(
+            "tool-annotations-measure-failed",
+            extra={"component": "oneiric.mcp", "error": str(exc)},
+        )
+        return {
+            "name": _TOOL_ANNOTATIONS_FEED,
+            "status": "degraded",
+            "healthy": False,
+            "reason_codes": ["tool_listing_failed"],
+            "entities_count": 0,
+            "last_updated_timestamp": None,
+            "cycles_total": 0,
+            "errors_total": 1,
+            "annotated_count": 0,
+            "total_count": 0,
+            "missing_count": 0,
+            "source": _TOOL_ANNOTATIONS_SOURCE,
+        }
+    return {**entry, "source": _TOOL_ANNOTATIONS_SOURCE}
+
+
+def _merge_tool_annotations_entry(
+    snapshot: HealthSnapshot,
+    entry: dict[str, Any],
+) -> tuple[int, dict[str, Any]]:
+    """Splice *entry* into *snapshot* and recompute the top-level verdict.
+
+    ``collect_tool_annotations_health`` returns an already-built entry
+    whose verdict comes from its own single-feed aggregate (with the
+    mcp-common default halflife), so the top-level ``status`` and
+    ``reason_codes`` are rolled up here with the same worst-case severity
+    ordering the mcp-common aggregator uses.
+    """
+    current_status = str(snapshot["status"])
+    entry_status = str(entry.get("status", "degraded"))
+    entry_codes = [str(code) for code in entry.get("reason_codes", [])]
+    reason_codes = [str(code) for code in snapshot["reason_codes"]]
+
+    entry_severity = _STATUS_SEVERITY.get(entry_status, _STATUS_SEVERITY["degraded"])
+    current_severity = _STATUS_SEVERITY.get(
+        current_status, _STATUS_SEVERITY["degraded"]
+    )
+    top_status = current_status
+    if entry_severity > current_severity:
+        top_status = entry_status
+        reason_codes = entry_codes
+    elif entry_severity == current_severity:
+        for code in entry_codes:
+            if code not in reason_codes:
+                reason_codes.append(code)
+
+    checks: dict[str, Any] = dict(snapshot["checks"])
+    checks[_TOOL_ANNOTATIONS_FEED] = entry
+    http_code = 200 if top_status in ("healthy", "warming_up") else 503
+    return http_code, {
+        "status": top_status,
+        "checks": checks,
+        "reason_codes": reason_codes,
+    }
+
+
+async def _aggregate_health_status_with_annotations(
+    mcp: FastMCP,
+    feeds: dict[str, HealthFeedState],
+) -> tuple[int, dict[str, Any]]:
+    """Aggregate the substrate feeds and add ``tool_annotations``.
+
+    Async sibling of :func:`_aggregate_health_status` used by both
+    ``GET /health`` and the ``oneiric_get_health`` MCP tool so the two
+    surfaces keep serving one body. The annotation measurement is async
+    (it lists the served tools); a failure degrades its entry rather
+    than failing the probe.
+    """
+    entry = await _tool_annotations_check(mcp)
+    _, snapshot = _aggregate_health_status(feeds)
+    return _merge_tool_annotations_entry(snapshot, entry)
 
 
 def _resolve_feeds(
@@ -1262,7 +1384,7 @@ def _register_health_route(mcp: FastMCP, *, feeds: dict[str, HealthFeedState]) -
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_request: Request) -> JSONResponse:
-        status_code, body = _aggregate_health_status(feeds)
+        status_code, body = await _aggregate_health_status_with_annotations(mcp, feeds)
         return JSONResponse(content=body, status_code=status_code)
 
 
@@ -1310,8 +1432,10 @@ def _register_health_tool(
         per-feed status string as opaque rather than rebuilding a
         ``StatusValue`` from it.
         """
-        _status_code, snapshot = _aggregate_health_status(feeds)
-        return dict(snapshot)
+        _status_code, snapshot = await _aggregate_health_status_with_annotations(
+            mcp, feeds
+        )
+        return snapshot
 
 
 def build_mcp_server(

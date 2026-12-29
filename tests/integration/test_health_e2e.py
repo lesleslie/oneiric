@@ -663,3 +663,124 @@ class TestCallerDrivenFeedTruthfulness:
             "strict /health parsers would raise on an idle feed:\n"
             + "\n".join(offenders)
         )
+
+
+class TestToolAnnotationsHealthFeed:
+    """Phase 4 REQ-FLEETMEM-004: the ``tool_annotations`` /health feed.
+
+    The entry is built by
+    ``mcp_common.health.tool_annotations.collect_tool_annotations_health``
+    and reports ``annotated_count`` / ``total_count`` / ``missing_count``
+    alongside the four feed fields. A tool served without the four
+    ``ToolAnnotations`` hints degrades the entry; a measurement failure
+    degrades it instead of breaking ``/health``.
+    """
+
+    @staticmethod
+    def _healthy_feeds() -> dict[str, HealthFeedState]:
+        feeds = _resolve_feeds(None)
+        for feed in feeds.values():
+            _record_feed_success(feed, entities_count=3)
+        return feeds
+
+    def test_all_tools_annotated_reports_healthy_entry(self) -> None:
+        feeds = self._healthy_feeds()
+        client = TestClient(_http_app(_build_mcp(feeds=feeds)))
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        entry = resp.json()["checks"]["tool_annotations"]
+        assert entry["status"] == "healthy"
+        assert entry["healthy"] is True
+        assert entry["total_count"] > 0
+        assert entry["annotated_count"] == entry["total_count"]
+        assert entry["missing_count"] == 0
+        assert entry["entities_count"] == entry["annotated_count"]
+        assert entry["cycles_total"] == 1
+        assert entry["errors_total"] == 0
+        assert entry["last_updated_timestamp"] is not None
+        assert entry["source"] == (
+            "mcp_common.health.tool_annotations.collect_tool_annotations_health"
+        )
+
+    def test_unannotated_tool_degrades_entry_and_bumps_counter(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import mcp_common.health.tool_annotations as tool_annotations_module
+        from mcp_common.tools import annotations as annotations_module
+        from prometheus_client import generate_latest
+
+        from oneiric.mcp.server import _health_metrics_registry
+
+        async def _fake_measure(_server: object) -> object:
+            return annotations_module.AnnotationCoverage(annotated=2, total=3)
+
+        monkeypatch.setattr(
+            tool_annotations_module, "measure_tool_annotations", _fake_measure
+        )
+        feeds = self._healthy_feeds()
+        client = TestClient(_http_app(_build_mcp(feeds=feeds)))
+        resp = client.get("/health")
+        assert resp.status_code == 503
+        body = resp.json()
+        entry = body["checks"]["tool_annotations"]
+        assert entry["status"] == "degraded"
+        assert entry["healthy"] is False
+        assert entry["missing_count"] > 0
+        assert entry["missing_count"] == 1
+        assert entry["annotated_count"] == 2
+        assert entry["total_count"] == 3
+        assert "error_within_halflife" in entry["reason_codes"]
+        assert body["status"] == "degraded"
+        assert "error_within_halflife" in body["reason_codes"]
+        metrics = generate_latest(_health_metrics_registry).decode()
+        needle = 'mcp_common_tool_annotation_missing_total{repo="oneiric"}'
+        assert needle in metrics
+
+    def test_measurement_failure_degrades_entry_without_breaking_health(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import mcp_common.health.tool_annotations as tool_annotations_module
+
+        async def _boom(_server: object) -> dict[str, Any]:
+            raise RuntimeError("tools/list failed")
+
+        monkeypatch.setattr(
+            tool_annotations_module, "collect_tool_annotations_health", _boom
+        )
+        feeds = self._healthy_feeds()
+        client = TestClient(_http_app(_build_mcp(feeds=feeds)))
+        resp = client.get("/health")
+        assert resp.status_code == 503
+        body = resp.json()
+        entry = body["checks"]["tool_annotations"]
+        assert entry["status"] == "degraded"
+        assert entry["healthy"] is False
+        assert entry["reason_codes"] == ["tool_listing_failed"]
+        assert entry["errors_total"] == 1
+        assert entry["annotated_count"] == 0
+        assert entry["total_count"] == 0
+        assert body["status"] == "degraded"
+
+    def test_entry_agrees_on_http_health_and_get_health_tool(self) -> None:
+        feeds = self._healthy_feeds()
+        mcp = _build_mcp(feeds=feeds)
+        client = TestClient(_http_app(mcp))
+        resp = client.get("/health")
+
+        async def _call_tool() -> dict[str, Any]:
+            tool = await mcp.get_tool("oneiric_get_health")
+            return await tool.fn()
+
+        tool_body = asyncio.run(_call_tool())
+        http_entry = resp.json()["checks"]["tool_annotations"]
+        tool_entry = tool_body["checks"]["tool_annotations"]
+        for field in (
+            "status",
+            "healthy",
+            "annotated_count",
+            "total_count",
+            "missing_count",
+            "entities_count",
+            "errors_total",
+        ):
+            assert http_entry[field] == tool_entry[field]
