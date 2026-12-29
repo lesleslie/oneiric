@@ -10,7 +10,7 @@ own literal ``allow_anonymous`` value — ``True`` for all tools except
 ``oneiric_report_runtime``, which is fail-closed.
 
 Public entrypoint: build_mcp_server(config, *, auth_config, providers,
-store=None, processor=None) -> fastmcp.FastMCP.
+store=None, processor=None) -> mcp_common.fastmcp.FastMCP.
 
 The CLI (``oneiric mcp``) wires the auth config + store + processor
 into this entrypoint at startup.
@@ -47,7 +47,6 @@ import os
 import time
 from typing import TYPE_CHECKING, Any, Protocol
 
-from fastmcp import FastMCP
 from mcp_common.auth.config import AuthConfig
 from mcp_common.auth.context import resolve_principal
 from mcp_common.auth.decorator import require_auth
@@ -55,6 +54,7 @@ from mcp_common.auth.exceptions import AuthenticationRequiredError
 from mcp_common.auth.middleware import BearerTokenMiddleware
 from mcp_common.auth.permissions import Permission
 from mcp_common.auth.provider import IdentityProvider
+from mcp_common.fastmcp import FastMCP
 from mcp_common.health.aggregator import (
     HealthSnapshot,
     StatusValue,

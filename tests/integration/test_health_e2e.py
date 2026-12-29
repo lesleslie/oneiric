@@ -33,10 +33,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastmcp import FastMCP
 from mcp_common.auth.context import seed_principal
 from mcp_common.auth.permissions import Permission
 from mcp_common.auth.principal import Principal
+from mcp_common.fastmcp import FastMCP
 from mcp_common.health.feed import HealthFeedState
 from starlette.testclient import TestClient
 

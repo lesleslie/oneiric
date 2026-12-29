@@ -51,7 +51,6 @@ from typing import Any
 import httpx2 as httpx
 import pytest
 import uvicorn
-from fastmcp import FastMCP
 from mcp.shared.exceptions import MCPError
 from mcp_common.auth.local_token import (
     LOCAL_ISSUER,
@@ -60,6 +59,7 @@ from mcp_common.auth.local_token import (
     revoke_local_token,
 )
 from mcp_common.clients.common_mcp_client import CommonMCPClient, tool_result_payload
+from mcp_common.fastmcp import FastMCP
 from mcp_common.health.feed import HealthFeedState
 
 from oneiric.mcp.adapter_registry import OneiricAdapterRegistry

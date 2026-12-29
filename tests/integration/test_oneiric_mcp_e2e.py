@@ -970,10 +970,10 @@ class TestAdapterRegistryE2E:
         import asyncio
         from datetime import UTC, datetime, timedelta
 
-        from fastmcp import FastMCP
         from mcp_common.auth.context import seed_principal
         from mcp_common.auth.permissions import Permission
         from mcp_common.auth.principal import Principal
+        from mcp_common.fastmcp import FastMCP
 
         from oneiric.mcp.server import _register_adapter_tools
 
@@ -1023,7 +1023,7 @@ class TestAdapterRegistryE2E:
         """Verify all 7 new tools register on the FastMCP server."""
         import asyncio
 
-        from fastmcp import FastMCP
+        from mcp_common.fastmcp import FastMCP
 
         from oneiric.mcp.server import _register_adapter_tools
 
