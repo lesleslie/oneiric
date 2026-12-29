@@ -12,10 +12,14 @@ numbers in a message cannot masquerade as an HTTP status:
 1. status attributes on the exception chain (``status_code``, response),
 2. builtin transport exception types (``TimeoutError``, ``ConnectionError``),
 3. SDK/transport exception class names,
-4. permanent/transient message keywords,
-5. labelled or HTTP-phrased status text (``error code: 401``,
+4. labelled or HTTP-phrased status text (``error code: 401``,
    ``HTTP 503``, ``401 Unauthorized``),
+5. permanent/transient message keywords,
 6. unrecognized errors default to PERMANENT.
+
+Labelled status text outranks keywords so ``"HTTP 500 ...: validation
+failed"`` is a transient server error; only unlabelled incidental numbers
+are distrusted.
 
 **Unknown errors are permanent by design (fail-closed).** Only a failure
 recognised as transient consumes a tier's retry budget, so an unclassified
@@ -27,7 +31,13 @@ exception, with a status attribute, or with a transient keyword; a known
 
 The taxonomy mirrors the upstream typed model-error categories (rate limit,
 unavailable, server error, connection error, empty response) without taking
-a dependency on pydantic-ai.
+a dependency on pydantic-ai. ``oneiric.core.resiliency.run_with_retry`` is
+not reused here: its retry predicate retries every ``Exception`` and cannot
+skip a non-retryable provider error after classification, and its
+``_tune_backoff`` only adjusts base/max/jitter parameters rather than
+computing a per-attempt delay. The half-to-base jitter below matches the
+upstream jittered-backoff policy without importing tenacity/aiobreaker into
+the LLM adapter.
 """
 
 from __future__ import annotations
@@ -56,6 +66,13 @@ _TRANSIENT_STATUS_CODES = frozenset({408, 429})
 
 #: Upper bound for a single retry delay, in seconds.
 _MAX_RETRY_DELAY = 30.0
+
+#: Largest exponent evaluated before clamping: 2**5 = 32 > _MAX_RETRY_DELAY,
+#: so capping the exponent first avoids float overflow on huge attempts.
+_MAX_BACKOFF_EXPONENT = 5
+
+#: Maximum characters scanned per exception message.
+_MAX_TEXT_SCAN = 4096
 
 #: Exception class names (walked through the MRO) that signal a transient
 #: provider failure. Covers the OpenAI SDK, httpx, and pydantic-ai's own
@@ -97,14 +114,20 @@ _PERMANENT_ERROR_NAMES = frozenset(
     }
 )
 
-#: Message keywords that mark a failure as not worth retrying. Checked
-#: before the transient keywords so "invalid api key: ..." is permanent.
+#: Message keywords that mark a failure as not worth retrying. Matched as
+#: whole words (or whole underscore-joined tokens) so a broad stem cannot
+#: hit unrelated text; phrases are preferred over single broad words.
 _PERMANENT_KEYWORDS = (
     "unauthorized",
     "unauthenticated",
-    "authentication",
-    "authorization",
+    "not authorized",
+    "authentication failed",
+    "authentication error",
+    "authentication required",
+    "authorization failed",
+    "authorization error",
     "auth failed",
+    "invalid authentication",
     "invalid api key",
     "invalid_api_key",
     "incorrect api key",
@@ -127,8 +150,12 @@ _PERMANENT_KEYWORDS = (
     "maximum context",
     "invalid parameter",
     "invalid value",
-    "malformed",
-    "validation",
+    "validation failed",
+    "validation error",
+    "malformed request",
+    "malformed json",
+    "malformed input",
+    "malformed response",
 )
 
 #: Message keywords that mark a failure as transient.
@@ -137,10 +164,13 @@ _TRANSIENT_KEYWORDS = (
     "rate_limit",
     "ratelimit",
     "too many requests",
-    "throttl",
+    "throttle",
+    "throttled",
+    "throttling",
     "timeout",
     "timed out",
-    "temporar",
+    "temporary",
+    "temporarily",
     "transient",
     "overloaded",
     "unavailable",
@@ -159,6 +189,16 @@ _TRANSIENT_KEYWORDS = (
     "gateway timeout",
     "retryable",
 )
+
+
+def _keyword_pattern(keywords: tuple[str, ...]) -> re.Pattern[str]:
+    """Compile keywords into a whole-token, case-insensitive pattern."""
+    parts = "|".join(re.escape(k) for k in sorted(keywords, key=len, reverse=True))
+    return re.compile(rf"(?<![a-z0-9])(?:{parts})(?![a-z0-9])", re.IGNORECASE)
+
+
+_PERMANENT_KEYWORD_PATTERN = _keyword_pattern(_PERMANENT_KEYWORDS)
+_TRANSIENT_KEYWORD_PATTERN = _keyword_pattern(_TRANSIENT_KEYWORDS)
 
 _LABELED_STATUS_PATTERN = re.compile(
     r"\b(?:status(?:\s*code)?|error\s*code|http(?:\s*status)?)\s*[:=]?\s*([45]\d{2})\b",
@@ -186,15 +226,22 @@ def _exception_chain(error: BaseException) -> list[BaseException]:
     return chain
 
 
-def _status_code_from(error: BaseException) -> int | None:
-    """Extract an HTTP status code from an exception attribute, if any."""
-    raw: object = getattr(error, "status_code", None)
-    if raw is None:
-        response = getattr(error, "response", None)
-        raw = getattr(response, "status_code", None)
+def _coerce_status(raw: object) -> int | None:
+    """Return a valid HTTP status int, rejecting bools and out-of-range values."""
+    if isinstance(raw, bool):
+        return None
     if isinstance(raw, int) and 100 <= raw <= 599:
         return raw
     return None
+
+
+def _status_code_from(error: BaseException) -> int | None:
+    """Extract an HTTP status code from an exception attribute, if any."""
+    status = _coerce_status(getattr(error, "status_code", None))
+    if status is not None:
+        return status
+    response = getattr(error, "response", None)
+    return _coerce_status(getattr(response, "status_code", None))
 
 
 def _status_code_from_text(text: str) -> int | None:
@@ -220,11 +267,15 @@ def classify_provider_error(error: BaseException) -> ProviderErrorKind:
 
     Follows the narrow-to-broad precedence documented in the module
     docstring: status attributes, builtin transport types, class names,
-    keywords, then labelled/HTTP-phrased status text. Unknown errors are
+    labelled/HTTP-phrased status text, then keywords. Unknown errors are
     permanent (fail-closed).
     """
     chain = _exception_chain(error)
-    texts = [str(exc) for exc in chain if str(exc)]
+    texts: list[str] = []
+    for exc in chain:
+        text = str(exc)
+        if text:
+            texts.append(text[:_MAX_TEXT_SCAN])
 
     for exc in chain:
         status = _status_code_from(exc)
@@ -242,18 +293,18 @@ def classify_provider_error(error: BaseException) -> ProviderErrorKind:
     if names & _PERMANENT_ERROR_NAMES:
         return ProviderErrorKind.PERMANENT
 
-    lowered = " ".join(texts).lower()
-    if any(keyword in lowered for keyword in _PERMANENT_KEYWORDS):
-        return ProviderErrorKind.PERMANENT
-    if any(keyword in lowered for keyword in _TRANSIENT_KEYWORDS):
-        return ProviderErrorKind.TRANSIENT
-
     for text in texts:
         status = _status_code_from_text(text)
         if status is not None:
             kind = _kind_for_status(status)
             if kind is not None:
                 return kind
+
+    lowered = " ".join(texts).lower()
+    if _PERMANENT_KEYWORD_PATTERN.search(lowered):
+        return ProviderErrorKind.PERMANENT
+    if _TRANSIENT_KEYWORD_PATTERN.search(lowered):
+        return ProviderErrorKind.TRANSIENT
 
     return ProviderErrorKind.PERMANENT
 
@@ -263,7 +314,9 @@ def retry_delay(attempt: int) -> float:
 
     Exponential base of ``2 ** attempt`` seconds, capped at
     ``_MAX_RETRY_DELAY`` and shortened by up to half at random so concurrent
-    chains on one host do not retry in lockstep.
+    chains on one host do not retry in lockstep. The exponent is bounded
+    before evaluation so a large attempt cannot overflow the float.
     """
-    base = min(float(2**attempt), _MAX_RETRY_DELAY)
+    exponent = min(max(attempt, 0), _MAX_BACKOFF_EXPONENT)
+    base = min(float(2**exponent), _MAX_RETRY_DELAY)
     return random.uniform(base / 2, base)

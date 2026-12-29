@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -131,6 +132,50 @@ class TestClassifyProviderError:
             is ProviderErrorKind.PERMANENT
         )
 
+    def test_labelled_status_outranks_keyword_block(self) -> None:
+        assert (
+            classify_provider_error(
+                LLMError("HTTP 500 internal error: validation failed")
+            )
+            is ProviderErrorKind.TRANSIENT
+        )
+
+    def test_response_status_code_branch(self) -> None:
+        class ResponseStatusError(Exception):
+            def __init__(self, status_code: int) -> None:
+                super().__init__("upstream failure")
+                self.response = SimpleNamespace(status_code=status_code)
+
+        assert (
+            classify_provider_error(ResponseStatusError(503))
+            is ProviderErrorKind.TRANSIENT
+        )
+        assert (
+            classify_provider_error(ResponseStatusError(401))
+            is ProviderErrorKind.PERMANENT
+        )
+
+    def test_bool_status_code_is_not_treated_as_int(self) -> None:
+        class BoolStatusError(Exception):
+            def __init__(self) -> None:
+                super().__init__("upstream failure")
+                self.status_code = True
+                self.response = SimpleNamespace(status_code=503)
+
+        # True is an int in Python; it must be ignored so the response
+        # status code (or text) is still consulted.
+        assert classify_provider_error(BoolStatusError()) is ProviderErrorKind.TRANSIENT
+
+    def test_keyword_matching_is_whole_token(self) -> None:
+        assert (
+            classify_provider_error(LLMError("authentication service unavailable"))
+            is ProviderErrorKind.TRANSIENT
+        )
+        assert (
+            classify_provider_error(LLMError("request validation failed"))
+            is ProviderErrorKind.PERMANENT
+        )
+
     def test_connection_sdk_class_name_is_transient(self) -> None:
         class APIConnectionError(Exception):
             pass
@@ -170,6 +215,11 @@ class TestRetryDelay:
     def test_delay_is_capped_at_thirty_seconds(self) -> None:
         for _ in range(20):
             delay = retry_delay(20)
+            assert 15.0 <= delay <= 30.0
+
+    def test_huge_attempt_does_not_overflow(self) -> None:
+        for attempt in (1024, 2000, 10**6):
+            delay = retry_delay(attempt)
             assert 15.0 <= delay <= 30.0
 
     def test_jitter_varies_across_calls(self) -> None:
