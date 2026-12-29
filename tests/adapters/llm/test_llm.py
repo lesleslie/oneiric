@@ -1223,7 +1223,9 @@ def _make_mock_provider(
             }
         )
     else:
-        provider.execute = AsyncMock(side_effect=error or LLMError(f"{name} failed"))
+        provider.execute = AsyncMock(
+            side_effect=error or LLMError(f"{name} failed: 503 service unavailable")
+        )
     return provider
 
 
@@ -1267,7 +1269,7 @@ class TestFallbackChainAdapterRetry:
         async def always_fail(task):
             nonlocal tier1_calls
             tier1_calls += 1
-            raise _SimulatedProviderFailure("always fails")
+            raise _SimulatedProviderFailure("always fails: 503 service unavailable")
 
         mock_tier1 = AsyncMock()
         mock_tier1.name = "tier1"

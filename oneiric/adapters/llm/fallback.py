@@ -10,12 +10,21 @@ from typing import Any, ClassVar
 from oneiric.adapters.metadata import AdapterMetadata
 from oneiric.core.resolution import CandidateSource
 
+from ._error_classification import (
+    ProviderErrorKind,
+    classify_provider_error,
+    retry_delay,
+)
 from ._security import sanitize_error as _sanitize_error
 from .config import LLMSettings
 from .exceptions import AllProvidersExhaustedError, LLMError
 from .provider import OpenAICompatibleAdapter
 
 logger = logging.getLogger(__name__)
+
+# Module-level sleep seam so tests can replace the wait without patching
+# stdlib asyncio.sleep process-wide.
+_sleep = asyncio.sleep
 
 __all__ = ["CircuitBreaker", "FallbackChainAdapter"]
 
@@ -158,17 +167,24 @@ class FallbackChainAdapter:
                 except Exception as e:  # broad except is intentional
                     last_error = e
                     sanitized = _sanitize_error(str(e))
+                    if classify_provider_error(e) is ProviderErrorKind.PERMANENT:
+                        logger.warning(
+                            "Provider %s failed with a non-retryable error: %s",
+                            provider.name,
+                            sanitized,
+                        )
+                        break
                     if attempt < self._max_attempts - 1:
-                        backoff = 2**attempt  # 1s, 2s, 4s
+                        backoff = retry_delay(attempt)  # 0.5-1s, 1-2s, 2-4s
                         logger.debug(
-                            "Provider %s attempt %d/%d failed (%s), retrying in %ds",
+                            "Provider %s attempt %d/%d failed (%s), retrying in %.2fs",
                             provider.name,
                             attempt + 1,
                             self._max_attempts,
                             sanitized,
                             backoff,
                         )
-                        await asyncio.sleep(backoff)
+                        await _sleep(backoff)
                     else:
                         logger.warning(
                             "Provider %s exhausted %d attempts: %s",
