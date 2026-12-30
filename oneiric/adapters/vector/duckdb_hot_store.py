@@ -664,6 +664,47 @@ class _SerializedConnection:
         return locked
 
 
+def _record_key(record: Any) -> str:
+    """Return a record's storage key (``record_id``, or legacy ``conversation_id``).
+
+    Records written by older Akosha ``HotRecord`` models still carry the key
+    as ``conversation_id``; accepting both keeps historical writers working
+    against the renamed column.
+    """
+    key = getattr(record, "record_id", None)
+    if key is None:
+        key = getattr(record, "conversation_id", None)
+    if key is None:
+        raise AttributeError("record has neither 'record_id' nor 'conversation_id'")
+    return str(key)
+
+
+def _migrate_legacy_record_key_column(conn: Any) -> bool:
+    """Rename a pre-existing ``conversations.conversation_id`` column in place.
+
+    Idempotent: returns ``False`` when the table already has ``record_id``
+    or has no key column to migrate. ``ALTER TABLE ... RENAME COLUMN``
+    preserves every stored row.
+    """
+    rows = conn.execute("SELECT * FROM pragma_table_info('conversations')").fetchall()
+    columns = {str(row[1]) for row in rows}
+    if "record_id" in columns or "conversation_id" not in columns:
+        return False
+    # DuckDB refuses to rename a column on a table that has indexes bound to
+    # it. Drop them, rename, and let the caller's index-creation pass rebuild
+    # them (this runs before that pass in ``_initialize_schema``).
+    for index_name in (
+        "embedding_hnsw_index",
+        "system_id_index",
+        "timestamp_index",
+        "system_timestamp_index",
+    ):
+        conn.execute(f"DROP INDEX IF EXISTS {index_name}")
+    conn.execute("ALTER TABLE conversations RENAME COLUMN conversation_id TO record_id")
+    logger.info("Renamed conversations.conversation_id to record_id")
+    return True
+
+
 class DuckdbHotStore:
     """DuckDB-backed hot-store concrete implementation.
 
@@ -797,7 +838,7 @@ class DuckdbHotStore:
             f"""
             CREATE TABLE IF NOT EXISTS conversations (
                 system_id VARCHAR,
-                conversation_id VARCHAR PRIMARY KEY,
+                record_id VARCHAR PRIMARY KEY,
                 content TEXT,
                 embedding FLOAT[{self._embedding_dim}],
                 timestamp TIMESTAMP,
@@ -807,6 +848,12 @@ class DuckdbHotStore:
             )
         """
         )
+        # The record key column was named ``conversation_id`` before the key
+        # was renamed: it holds conversation ids, event keys and OTel
+        # trace/span ids alike, so the name now says what it is. Renaming
+        # the column in place keeps every stored row (no table rewrite, no
+        # drop) and is a no-op on a database created with the new DDL.
+        _migrate_legacy_record_key_column(conn)
         # HNSW index for vector similarity search.
         try:
             conn.execute("""
@@ -1182,10 +1229,11 @@ class DuckdbHotStore:
         """Insert a conversation record.
 
         ``record`` is dict-shaped with keys: ``system_id``,
-        ``conversation_id``, ``content``, ``embedding``, ``timestamp``,
+        ``record_id``, ``content``, ``embedding``, ``timestamp``,
         ``metadata``. Shape is enforced by callers (e.g. ``HotRecord``
         in akosha). The substrate intentionally does NOT prescribe a
-        typed model — keeps substrate loose, callers strict.
+        typed model — keeps substrate loose, callers strict. A legacy
+        record carrying the key as ``conversation_id`` is still accepted.
 
         Raises:
             ValueError: If ``len(record.embedding) != self._embedding_dim``.
@@ -1200,7 +1248,7 @@ class DuckdbHotStore:
                 extra={
                     "expected": self._embedding_dim,
                     "actual": actual_dim,
-                    "conversation_id": record.conversation_id,
+                    "record_id": _record_key(record),
                 },
             )
             raise ValueError(
@@ -1216,7 +1264,7 @@ class DuckdbHotStore:
                     """,
                     [
                         record.system_id,
-                        record.conversation_id,
+                        _record_key(record),
                         record.content,
                         record.embedding,
                         _to_naive_utc(record.timestamp),
@@ -1298,7 +1346,7 @@ class DuckdbHotStore:
         # nosemgrep: sqlalchemy-execute-raw-query, python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.lang.security.audit.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query
         rows = conn.execute(
             f"""
-            SELECT system_id, conversation_id, content, timestamp, metadata,
+            SELECT system_id, record_id, content, timestamp, metadata,
                    list_cosine_similarity(embedding, ?) AS score
             FROM conversations
             WHERE {where_clause}
@@ -1310,7 +1358,7 @@ class DuckdbHotStore:
         return [
             {
                 "system_id": r[0],
-                "conversation_id": r[1],
+                "record_id": r[1],
                 "content": r[2],
                 "timestamp": r[3],
                 "metadata": r[4],
