@@ -486,6 +486,8 @@ Uses `structlog` with domain/key/provider context:
 logger.info("swap-complete", domain="adapter", key="cache", provider="redis")
 ```
 
+The fleet logging contract lives at `mahavishnu/docs/decisions/2026-12-30-bodai-logging-contract.md` in the mahavishnu repository, and `oneiric.core.logging` owns its implementation: `configure_logging` replaces only the handlers it installed (`replace_root_handlers: bool = False` is the default; passing `True` opts into a full root replace), `emit_json` defaults to `True`, and only entry points configure logging.
+
 ### OpenTelemetry
 
 Automatic spans for:

@@ -26,6 +26,11 @@ DEFAULT_FILE_SIZE = 5 * 1024 * 1024
 
 _SUPPRESS_EVENTS = False
 
+# Root handlers installed by the last ``configure_logging`` call. A later call
+# removes and closes only these, so root handlers a host installed itself
+# survive.
+_INSTALLED_HANDLERS: set[logging.Handler] = set()
+
 
 class LoggingSinkConfig(BaseModel):
     target: Literal["stdout", "stderr", "file", "http"] = Field(
@@ -38,7 +43,13 @@ class LoggingSinkConfig(BaseModel):
             "on the main channel (e.g. a log aggregator piping the process)."
         ),
     )
-    level: str = Field(default="INFO", description="Minimum level for this sink.")
+    level: str | None = Field(
+        default=None,
+        description=(
+            "Minimum level for this sink. Unset (the default) inherits "
+            "LoggingConfig.level; an explicit level overrides it."
+        ),
+    )
     path: str | None = Field(default=None, description="File path when target=file.")
     max_bytes: int = Field(
         default=DEFAULT_FILE_SIZE,
@@ -154,15 +165,22 @@ def _normalize_oneiric_tags(
     return event_dict
 
 
-def _build_handlers(cfg: LoggingConfig) -> list[logging.Handler]:
+def _build_handlers(
+    cfg: LoggingConfig, formatter: logging.Formatter
+) -> list[logging.Handler]:
     sinks = cfg.sinks or [LoggingSinkConfig()]
-    return [_create_handler(sink) for sink in sinks]
+    return [_create_handler(sink, cfg, formatter) for sink in sinks]
 
 
-def _create_handler(sink: LoggingSinkConfig) -> logging.Handler:
+def _create_handler(
+    sink: LoggingSinkConfig, cfg: LoggingConfig, formatter: logging.Formatter
+) -> logging.Handler:
     handler = _create_handler_for_target(sink)
-    handler.setLevel(getattr(logging, sink.level.upper(), logging.INFO))
-    handler.setFormatter(logging.Formatter("%(message)s"))
+    # A sink that names no level follows the config level, so a DEBUG config
+    # is not filtered back to INFO at the handler.
+    level = sink.level or cfg.level
+    handler.setLevel(getattr(logging, level.upper(), logging.INFO))
+    handler.setFormatter(formatter)
     return handler
 
 
@@ -222,6 +240,20 @@ def _create_file_handler(sink: LoggingSinkConfig) -> logging.Handler:
     return handler
 
 
+class _FormattingHTTPHandler(logging.handlers.HTTPHandler):
+    """HTTP sink that posts the rendered record.
+
+    ``HTTPHandler.emit`` never calls ``format()``: it posts
+    ``mapLogRecord(record)``, which defaults to the raw record dict. A
+    structlog event reaches stdlib unrendered under the ProcessorFormatter
+    bridge, so this handler maps a record to its formatter's output — the
+    same JSON or console line the other sinks write.
+    """
+
+    def mapLogRecord(self, record: logging.LogRecord) -> dict[str, Any]:
+        return {"message": self.format(record)}
+
+
 def _create_http_handler(sink: LoggingSinkConfig) -> logging.Handler:
     if not sink.endpoint:
         raise ValueError("HTTP sink requires 'endpoint'.")
@@ -230,7 +262,7 @@ def _create_http_handler(sink: LoggingSinkConfig) -> logging.Handler:
     if parsed.scheme not in {"http", "https"}:
         raise ValueError("HTTP sink endpoint must be http(s).")
 
-    return logging.handlers.HTTPHandler(
+    return _FormattingHTTPHandler(
         parsed.netloc,
         parsed.path or "/",
         method=(sink.method or "POST").upper(),
@@ -238,18 +270,59 @@ def _create_http_handler(sink: LoggingSinkConfig) -> logging.Handler:
     )
 
 
-_SUPPRESS_EVENTS = False
-
-
 def _filter_event_logs(logger, method_name, event_dict):
     if _SUPPRESS_EVENTS and "event" in event_dict:
-        return {}
+        # ProcessorFormatter adds ``_record``/``_from_structlog`` to a foreign
+        # record before the pre-chain and removes them after it, so a
+        # suppressed stdlib record keeps those two keys: it renders without
+        # its event instead of failing in ``add_logger_name``.
+        return {
+            key: event_dict[key]
+            for key in ("_record", "_from_structlog")
+            if key in event_dict
+        }
     return event_dict
 
 
-def configure_logging(
-    config: LoggingConfig | None = None, suppress_events: bool | None = None
+def _install_root_handlers(
+    handlers: list[logging.Handler],
+    level: int,
+    *,
+    replace_root_handlers: bool,
 ) -> None:
+    """Install ``handlers`` on the root logger, replacing only this module's.
+
+    ``logging.basicConfig(..., force=True)`` removed and closed every root
+    handler, including ones a host had installed before calling
+    ``configure_logging``. A call removes and closes only the handlers an
+    earlier call installed, unless ``replace_root_handlers`` asks for the full
+    replace.
+    """
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        if replace_root_handlers or handler in _INSTALLED_HANDLERS:
+            root.removeHandler(handler)
+            handler.close()
+    _INSTALLED_HANDLERS.clear()
+    for handler in handlers:
+        root.addHandler(handler)
+    _INSTALLED_HANDLERS.update(handlers)
+    root.setLevel(level)
+
+
+def configure_logging(
+    config: LoggingConfig | None = None,
+    suppress_events: bool | None = None,
+    *,
+    replace_root_handlers: bool = False,
+) -> None:
+    """Configure structlog and the root logger from ``config``.
+
+    Root handlers a host installed before this call are kept: only the
+    handlers an earlier call installed are removed. Pass
+    ``replace_root_handlers=True`` to remove and close every root handler
+    first, which is what ``logging.basicConfig(..., force=True)`` used to do.
+    """
     cfg = config or LoggingConfig()
 
     global _SUPPRESS_EVENTS
@@ -261,45 +334,60 @@ def configure_logging(
     _SUPPRESS_EVENTS = should_suppress_events
 
     timestamper = structlog.processors.TimeStamper(fmt=cfg.timestamper_format)
-    processor_chain: list[Any] = [
-        structlog.contextvars.merge_contextvars,
-        structlog.stdlib.filter_by_level,
+
+    # Processors that a foreign stdlib record can also run through:
+    # ProcessorFormatter calls them with ``logger=None`` and the record's
+    # lowercased level name, so none of them may need a live logger.
+    stdlib_safe: list[Any] = [
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
         timestamper,
         _add_service_metadata(cfg),
         _normalize_oneiric_tags,
-        structlog.stdlib.PositionalArgumentsFormatter(),
+    ]
+    if cfg.include_trace_context:
+        stdlib_safe.append(_otel_context_processor)
+    stdlib_safe.extend(
+        [
+            structlog.processors.format_exc_info,
+            structlog.stdlib.PositionalArgumentsFormatter(),
+        ]
+    )
+
+    merge_contextvars = structlog.contextvars.merge_contextvars
+    event_filter: list[Any] = [_filter_event_logs] if should_suppress_events else []
+    foreign_pre_chain: list[Any] = [*event_filter, merge_contextvars, *stdlib_safe]
+
+    # structlog events run the same processors, then reach the handler
+    # unrendered; the handler's formatter owns the renderer, so every record
+    # is rendered exactly once.
+    processor_chain: list[Any] = [
+        *event_filter,
+        merge_contextvars,
+        structlog.stdlib.filter_by_level,
+        *stdlib_safe,
         structlog.processors.StackInfoRenderer(),
-        structlog.processors.format_exc_info,
+        *_load_extra_processors(cfg.extra_processors),
+        structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
     ]
 
-    if should_suppress_events:
-        processor_chain.insert(0, _filter_event_logs)
-
-    if cfg.include_trace_context:
-        processor_chain.append(_otel_context_processor)
-
-    processor_chain.extend(_load_extra_processors(cfg.extra_processors))
-
-    if cfg.emit_json:
-        processor_chain.append(structlog.processors.JSONRenderer())
-    else:
-        processor_chain.append(structlog.dev.ConsoleRenderer())
-
-    handlers = _build_handlers(cfg)
-    logging.basicConfig(
-        level=getattr(logging, cfg.level.upper(), logging.INFO),
-        handlers=handlers,
-        force=True,
+    renderer = (
+        structlog.processors.JSONRenderer()
+        if cfg.emit_json
+        else structlog.dev.ConsoleRenderer()
     )
+    formatter = structlog.stdlib.ProcessorFormatter(
+        processor=renderer, foreign_pre_chain=foreign_pre_chain
+    )
+
+    level = getattr(logging, cfg.level.upper(), logging.INFO)
+    handlers = _build_handlers(cfg, formatter)
+    _install_root_handlers(handlers, level, replace_root_handlers=replace_root_handlers)
 
     structlog.configure(
         processors=processor_chain,
         logger_factory=structlog.stdlib.LoggerFactory(),
-        wrapper_class=structlog.make_filtering_bound_logger(
-            getattr(logging, cfg.level.upper(), logging.INFO)
-        ),
+        wrapper_class=structlog.make_filtering_bound_logger(level),
         cache_logger_on_first_use=True,
     )
 

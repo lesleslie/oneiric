@@ -69,17 +69,35 @@ def _flush_handlers() -> None:
             pass
 
 
+def _installed_handlers() -> list[logging.Handler]:
+    """Root handlers configure_logging installed (a host may keep its own)."""
+    return [
+        handler
+        for handler in logging.getLogger().handlers
+        if isinstance(handler.formatter, structlog.stdlib.ProcessorFormatter)
+    ]
+
+
 def _attach_capture_handler() -> tuple[io.StringIO, logging.Handler]:
     """Attach a StringIO capture handler to the root logger.
 
     Returns the buffer and the handler so the caller can detach it. Use this
     AFTER configure_logging to bypass its handler-replacement pass.
+
+    The handler reuses the formatter configure_logging installed on the root
+    handler: a structlog event reaches stdlib unrendered, so only that
+    formatter (ProcessorFormatter, which owns the renderer) turns it into
+    the configured JSON or console line. A host's root handlers survive
+    configure_logging, so that handler is not necessarily ``root.handlers[0]``.
     """
     buffer = io.StringIO()
     handler = logging.StreamHandler(buffer)
     handler.setLevel(logging.INFO)
-    handler.setFormatter(logging.Formatter("%(message)s"))
-    logging.getLogger().addHandler(handler)
+    root = logging.getLogger()
+    installed = _installed_handlers()
+    if installed:
+        handler.setFormatter(installed[0].formatter)
+    root.addHandler(handler)
     return buffer, handler
 
 
@@ -111,7 +129,8 @@ def test_logging_sink_config_defaults() -> None:
     """LoggingSinkConfig exposes documented defaults."""
     sink = LoggingSinkConfig()
     assert sink.target == "stderr"
-    assert sink.level == "INFO"
+    # An unlevelled sink inherits LoggingConfig.level at handler build time.
+    assert sink.level is None
     assert sink.path is None
     assert sink.endpoint is None
     assert sink.method == "POST"
@@ -270,7 +289,9 @@ def test_configure_logging_multiple_sinks_installs_all() -> None:
             ],
         )
     )
-    handlers = logging.getLogger().handlers
+    # A host's root handlers (pytest's logging plugin here) are kept, so only
+    # the handlers configure_logging installed are counted.
+    handlers = _installed_handlers()
     assert len(handlers) == 3
     targets = {type(h).__name__ for h in handlers}
     # stdout/stderr are StreamHandler; file is RotatingFileHandler
@@ -288,7 +309,7 @@ def test_log_levels_filter_correctly(tmp_path: Path) -> None:
     """At INFO level, DEBUG messages are filtered out of the JSON output.
 
     Uses a file sink so that we can read the resulting JSON stream back
-    directly (configure_logging always rebuilds the root handler list).
+    directly (configure_logging replaces the handlers it installed).
     """
     log_file = tmp_path / "filter.log"
     configure_logging(

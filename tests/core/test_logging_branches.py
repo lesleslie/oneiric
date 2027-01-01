@@ -95,8 +95,22 @@ def test_configure_logging_console_renderer_when_emit_json_false() -> None:
     with patch("structlog.configure", side_effect=spy_configure):
         configure_logging(LoggingConfig(emit_json=False))
 
-    assert any(isinstance(p, structlog.dev.ConsoleRenderer) for p in captured), (
-        "ConsoleRenderer not found in processor chain"
+    # The renderer lives on the handler, never in the structlog chain: the
+    # chain hands the event dict over unrendered via wrap_for_formatter.
+    assert not any(isinstance(p, structlog.dev.ConsoleRenderer) for p in captured)
+    assert captured[-1] is structlog.stdlib.ProcessorFormatter.wrap_for_formatter
+
+    # A host's root handlers (pytest's here) survive, so the module's handler
+    # is the one carrying the structlog formatter, not ``handlers[0]``.
+    installed = [
+        handler
+        for handler in logging.getLogger().handlers
+        if isinstance(handler.formatter, structlog.stdlib.ProcessorFormatter)
+    ]
+    assert len(installed) == 1
+    formatter = installed[0].formatter
+    assert isinstance(formatter.processors[-1], structlog.dev.ConsoleRenderer), (
+        "ConsoleRenderer not found on the handler formatter"
     )
 
 

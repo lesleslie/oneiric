@@ -38,7 +38,8 @@ class TestLoggingConfig:
     def test_logging_sink_config_defaults(self):
         """LoggingSinkConfig has correct defaults."""
         config = LoggingSinkConfig()
-        assert config.level == "INFO"
+        # No level of its own: the sink inherits LoggingConfig.level.
+        assert config.level is None
         assert config.target == "stderr"
 
     def test_logging_sink_config_custom_values(self):
