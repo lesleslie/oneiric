@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.45.0] - 2027-01-01
+
+### Added
+
+- Standardize oneiric logging (one renderer, host-safe configure_logging, sink level inheritance)
+
+### Changed
+
+- Feat/oneiric-annotations-health-2026-12-29 -> main
+- Feat/oneiric-fallback-error-classify-2026-12-29 -> main
+- Feat/pa-phase-v1-2026-12-29 -> main
+- Feat/tool-annotations-2026-12-28 -> main
+- Fix/oneiric-fallback-classify-followup-2026-12-29 -> main
+
 ## [0.44.0] - 2026-12-28
 
 ### Added

@@ -262,6 +262,68 @@ def _kind_for_status(status: int) -> ProviderErrorKind | None:
     return None
 
 
+def _collect_texts(chain: list[BaseException]) -> list[str]:
+    """Return the non-empty, truncated message texts of an exception chain."""
+    texts: list[str] = []
+    for exc in chain:
+        text = str(exc)
+        if text:
+            texts.append(text[:_MAX_TEXT_SCAN])
+    return texts
+
+
+def _kind_from_status_attributes(
+    chain: list[BaseException],
+) -> ProviderErrorKind | None:
+    """Classify the first HTTP status carried by an exception attribute."""
+    for exc in chain:
+        status = _status_code_from(exc)
+        if status is None:
+            continue
+        kind = _kind_for_status(status)
+        if kind is not None:
+            return kind
+    return None
+
+
+def _is_transport_error(chain: list[BaseException]) -> bool:
+    """True when any exception in the chain is a builtin transport error."""
+    return any(isinstance(exc, (TimeoutError, ConnectionError)) for exc in chain)
+
+
+def _kind_from_error_names(chain: list[BaseException]) -> ProviderErrorKind | None:
+    """Classify by any exception class name in the chain, transient first."""
+    names = {cls.__name__ for exc in chain for cls in type(exc).__mro__}
+    if names & _TRANSIENT_ERROR_NAMES:
+        return ProviderErrorKind.TRANSIENT
+    if names & _PERMANENT_ERROR_NAMES:
+        return ProviderErrorKind.PERMANENT
+    return None
+
+
+def _kind_from_text_statuses(
+    texts: list[str],
+) -> ProviderErrorKind | None:
+    """Classify the first labelled or HTTP-phrased status found in the texts."""
+    for text in texts:
+        status = _status_code_from_text(text)
+        if status is None:
+            continue
+        kind = _kind_for_status(status)
+        if kind is not None:
+            return kind
+    return None
+
+
+def _kind_from_keywords(lowered: str) -> ProviderErrorKind:
+    """Classify by message keywords; an unrecognised message is permanent."""
+    if _PERMANENT_KEYWORD_PATTERN.search(lowered):
+        return ProviderErrorKind.PERMANENT
+    if _TRANSIENT_KEYWORD_PATTERN.search(lowered):
+        return ProviderErrorKind.TRANSIENT
+    return ProviderErrorKind.PERMANENT
+
+
 def classify_provider_error(error: BaseException) -> ProviderErrorKind:
     """Classify a provider failure as transient or permanent.
 
@@ -271,42 +333,24 @@ def classify_provider_error(error: BaseException) -> ProviderErrorKind:
     permanent (fail-closed).
     """
     chain = _exception_chain(error)
-    texts: list[str] = []
-    for exc in chain:
-        text = str(exc)
-        if text:
-            texts.append(text[:_MAX_TEXT_SCAN])
+    texts = _collect_texts(chain)
 
-    for exc in chain:
-        status = _status_code_from(exc)
-        if status is not None:
-            kind = _kind_for_status(status)
-            if kind is not None:
-                return kind
+    kind = _kind_from_status_attributes(chain)
+    if kind is not None:
+        return kind
 
-    if any(isinstance(exc, (TimeoutError, ConnectionError)) for exc in chain):
+    if _is_transport_error(chain):
         return ProviderErrorKind.TRANSIENT
 
-    names = {cls.__name__ for exc in chain for cls in type(exc).__mro__}
-    if names & _TRANSIENT_ERROR_NAMES:
-        return ProviderErrorKind.TRANSIENT
-    if names & _PERMANENT_ERROR_NAMES:
-        return ProviderErrorKind.PERMANENT
+    kind = _kind_from_error_names(chain)
+    if kind is not None:
+        return kind
 
-    for text in texts:
-        status = _status_code_from_text(text)
-        if status is not None:
-            kind = _kind_for_status(status)
-            if kind is not None:
-                return kind
+    kind = _kind_from_text_statuses(texts)
+    if kind is not None:
+        return kind
 
-    lowered = " ".join(texts).lower()
-    if _PERMANENT_KEYWORD_PATTERN.search(lowered):
-        return ProviderErrorKind.PERMANENT
-    if _TRANSIENT_KEYWORD_PATTERN.search(lowered):
-        return ProviderErrorKind.TRANSIENT
-
-    return ProviderErrorKind.PERMANENT
+    return _kind_from_keywords(" ".join(texts).lower())
 
 
 def retry_delay(attempt: int) -> float:

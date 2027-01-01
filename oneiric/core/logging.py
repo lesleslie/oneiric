@@ -299,7 +299,7 @@ def _install_root_handlers(
     replace.
     """
     root = logging.getLogger()
-    for handler in list(root.handlers):
+    for handler in root.handlers.copy():
         if replace_root_handlers or handler in _INSTALLED_HANDLERS:
             root.removeHandler(handler)
             handler.close()

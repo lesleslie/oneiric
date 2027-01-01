@@ -454,7 +454,7 @@ async def _tool_annotations_check(mcp: FastMCP) -> dict[str, Any]:
             "missing_count": 0,
             "source": _TOOL_ANNOTATIONS_SOURCE,
         }
-    return {**entry, "source": _TOOL_ANNOTATIONS_SOURCE}
+    return entry | {"source": _TOOL_ANNOTATIONS_SOURCE}
 
 
 def _merge_tool_annotations_entry(
